@@ -1,5 +1,6 @@
-import { Queue } from '@forge/events';
+import { Queue, TooManyEventsError, PayloadTooBigError, InvalidPushSettingsError, InvalidQueueNameError } from '@forge/events';
 import { config } from '../lib/config';
+import { withRetry } from '../lib/retry';
 import { verifyGithubSignature, getHeader } from '../lib/signature';
 import { shouldTrackPush, encodeBranch } from '../lib/work-rules';
 
@@ -77,7 +78,7 @@ export const githubWebhook = async (request) => {
     }
 
     if (event.action === 'closed' && pr.merged) {
-      await finaliseQueue.push({ body: { owner, repo, number: pr.number } });
+      await enqueue(() => finaliseQueue.push({ body: { owner, repo, number: pr.number } }));
       return { outputKey: 'accepted' };
     }
     // TODO: a PR closed without merging leaves its ticket in Proposed; decide what should happen.
@@ -91,4 +92,17 @@ export const githubWebhook = async (request) => {
  * moments later can't both create a ticket.
  */
 const pushWork = (body) =>
-  workQueue.push({ body, concurrency: { key: encodeBranch(`${body.owner}/${body.repo}/${body.branch}`), limit: 1 } });
+  enqueue(() => workQueue.push({ body, concurrency: { key: encodeBranch(`${body.owner}/${body.repo}/${body.branch}`), limit: 1 } }));
+
+// Errors caused by the event itself: retrying would fail the same way.
+const PERMANENT_ERRORS = [TooManyEventsError, PayloadTooBigError, InvalidPushSettingsError, InvalidQueueNameError];
+
+/**
+ * Queue with a couple of quick retries. Queueing has failed transiently (seen right after a
+ * deploy), and GitHub won't redeliver a failed webhook by itself, so the work would be lost.
+ */
+const enqueue = (push) =>
+  withRetry(push, {
+    shouldRetry: (error) => !PERMANENT_ERRORS.some((type) => error instanceof type),
+    onRetry: (error, attempt) => console.warn(`Queueing failed (${error.message}); retry ${attempt}`),
+  });

@@ -8,6 +8,7 @@ import { decideGate } from '../src/lib/gate-rules.js';
 import { parseDraft, parseRefinement, findIssueKey } from '../src/lib/draft-parse.js';
 import { shouldTrackPush, shouldPropose, shouldStart, canRewrite, encodeBranch } from '../src/lib/work-rules.js';
 import { buildRetroJql } from '../src/lib/retro-rules.js';
+import { withRetry } from '../src/lib/retry.js';
 
 const sign = (body, secret) => 'sha256=' + createHmac('sha256', secret).update(body).digest('hex');
 
@@ -49,7 +50,7 @@ test('summarises usage across commits', () => {
 });
 
 
-const names = { inProgress: 'In Progress', proposed: 'Proposed', rejected: 'Rejected', accepted: ['Accepted', 'Done'] };
+const names = { inProgress: 'In Progress', proposed: 'Proposed', rejected: 'Rejected', accepted: ['Accepted'] };
 
 test('gate: only accepted statuses pass', () => {
   assert.equal(decideGate(null, null, names).state, 'pending'); // not drafted yet
@@ -59,7 +60,8 @@ test('gate: only accepted statuses pass', () => {
   assert.equal(decideGate('SHIP-1', null, names).state, 'pending'); // deleted ticket
   assert.equal(decideGate('SHIP-1', 'rejected', names).state, 'failure');
   assert.equal(decideGate('SHIP-1', 'Accepted', names).state, 'success');
-  assert.equal(decideGate('SHIP-1', 'done', names).state, 'success');
+  assert.equal(decideGate('SHIP-1', 'accepted', names).state, 'success'); // case-insensitive
+  assert.equal(decideGate('SHIP-1', 'Done', names).state, 'pending'); // not an accepted status in this workflow
   assert.match(decideGate('SHIP-1', 'Proposed', names).description, /SHIP-1/);
 });
 
@@ -80,7 +82,6 @@ test('PR raised: ticket moves to Proposed only while work is in flight', () => {
   assert.equal(shouldPropose('Proposed', names), false); // already there (e.g. a queue retry)
   assert.equal(shouldPropose('Accepted', names), false);
   assert.equal(shouldPropose('Rejected', names), false);
-  assert.equal(shouldPropose('Done', names), false);
 });
 
 test('linking an existing ticket starts it only from the to-do category', () => {
@@ -130,4 +131,26 @@ test('retro: sprint when given, otherwise a clamped day window (Kanban)', () => 
   assert.equal(buildRetroJql({ projectKey: 'SHIP', days: 500 }).scope, 'last 90 days');
   assert.equal(buildRetroJql({ projectKey: 'SHIP', sprintId: '1 OR 1=1', days: 'x' }).scope, 'sprint 1'); // parseInt keeps JQL clean
   assert.equal(buildRetroJql({ projectKey: 'SHIP', sprintId: 'abc' }).scope, 'last 14 days');
+});
+
+test('retry: transient failures are retried, then succeed', async () => {
+  let calls = 0;
+  const waits = [];
+  const result = await withRetry(async () => { calls += 1; if (calls < 3) throw new Error('400 Bad Request'); return 'queued'; },
+    { sleep: async (ms) => waits.push(ms) });
+  assert.equal(result, 'queued');
+  assert.equal(calls, 3);
+  assert.deepEqual(waits, [500, 1500]);
+});
+
+test('retry: gives up after the last attempt, and never retries permanent errors', async () => {
+  let calls = 0;
+  await assert.rejects(withRetry(async () => { calls += 1; throw new Error('down'); }, { sleep: async () => {} }), /down/);
+  assert.equal(calls, 3);
+
+  calls = 0;
+  class PayloadTooBig extends Error {}
+  await assert.rejects(withRetry(async () => { calls += 1; throw new PayloadTooBig('too big'); },
+    { sleep: async () => {}, shouldRetry: (e) => !(e instanceof PayloadTooBig) }), /too big/);
+  assert.equal(calls, 1);
 });
