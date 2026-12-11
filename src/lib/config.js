@@ -18,14 +18,14 @@ export const config = {
   webhookSecret: () => process.env.GITHUB_WEBHOOK_SECRET,
   projectKey: () => process.env.JIRA_PROJECT_KEY,
 
-  // Workflow status names. A branch's ticket is In Progress while work happens, moves to
-  // Proposed when its PR is raised, and a PM (only) moves it to Accepted or Rejected.
+  // Workflow status names: In Progress → Proposed → Accepted / Rejected. A branch's ticket is
+  // In Progress while work happens, moves to Proposed when its PR is raised, and a PM (only)
+  // moves it to Accepted or Rejected. Accepted is final: merging doesn't move the ticket.
   inProgressStatus: () => process.env.IN_PROGRESS_STATUS || 'In Progress',
   proposedStatus: () => process.env.PROPOSED_STATUS || 'Proposed',
   rejectedStatus: () => process.env.REJECTED_STATUS || 'Rejected',
-  doneStatus: () => process.env.DONE_STATUS || 'Done',
   // Statuses that let the PR merge. Anything else keeps the check pending.
-  acceptedStatuses: () => list(process.env.ACCEPTED_STATUSES, 'Accepted,Done'),
+  acceptedStatuses: () => list(process.env.ACCEPTED_STATUSES, 'Accepted'),
   issueType: () => process.env.ISSUE_TYPE || 'Task',
 
   // Branches that never get a ticket (bots, release tooling). Comma-separated prefixes.

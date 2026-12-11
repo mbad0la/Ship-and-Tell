@@ -49,7 +49,7 @@ test('summarises usage across commits', () => {
 });
 
 
-const names = { inProgress: 'In Progress', proposed: 'Proposed', rejected: 'Rejected', accepted: ['Accepted', 'Done'] };
+const names = { inProgress: 'In Progress', proposed: 'Proposed', rejected: 'Rejected', accepted: ['Accepted'] };
 
 test('gate: only accepted statuses pass', () => {
   assert.equal(decideGate(null, null, names).state, 'pending'); // not drafted yet
@@ -59,7 +59,8 @@ test('gate: only accepted statuses pass', () => {
   assert.equal(decideGate('SHIP-1', null, names).state, 'pending'); // deleted ticket
   assert.equal(decideGate('SHIP-1', 'rejected', names).state, 'failure');
   assert.equal(decideGate('SHIP-1', 'Accepted', names).state, 'success');
-  assert.equal(decideGate('SHIP-1', 'done', names).state, 'success');
+  assert.equal(decideGate('SHIP-1', 'accepted', names).state, 'success'); // case-insensitive
+  assert.equal(decideGate('SHIP-1', 'Done', names).state, 'pending'); // not an accepted status in this workflow
   assert.match(decideGate('SHIP-1', 'Proposed', names).description, /SHIP-1/);
 });
 
@@ -80,7 +81,6 @@ test('PR raised: ticket moves to Proposed only while work is in flight', () => {
   assert.equal(shouldPropose('Proposed', names), false); // already there (e.g. a queue retry)
   assert.equal(shouldPropose('Accepted', names), false);
   assert.equal(shouldPropose('Rejected', names), false);
-  assert.equal(shouldPropose('Done', names), false);
 });
 
 test('linking an existing ticket starts it only from the to-do category', () => {

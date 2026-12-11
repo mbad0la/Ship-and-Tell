@@ -12,8 +12,8 @@ from it, has exactly one ticket:**
 | First push to a new branch | Found or created, then moved to **In Progress** |
 | Later pushes | Refined so it describes everything on the branch |
 | PR raised (opened, or a draft marked ready) | Moved to **Proposed**; the PR's check waits for a PM |
-| PM accepts | The check turns green and the PR can merge |
-| PR merged | Moved to **Done**, with the AI usage from the commits attached |
+| PM accepts | The check turns green and the PR can merge. **Accepted is final.** |
+| PR merged | Stays Accepted; the AI usage from the commits is attached |
 
 1. **First push.** If the branch name contains a project key (e.g. `SHIP-12-fix-login`), that ticket is linked.
    Otherwise Claude (via Forge LLMs) reads the commits and diff and either links one open ticket that clearly covers
@@ -25,10 +25,11 @@ from it, has exactly one ticket:**
    tickets, and tickets that existed before the branch, are never rewritten.
 3. **PR raised.** The ticket moves to Proposed, and the `ship-and-tell/tickets-accepted` commit status stays `pending`.
 4. **A PM accepts or rejects** by moving the ticket on the board. The check updates automatically: green only for
-   **Accepted** (or Done), red for Rejected, pending for anything else, so a misconfigured workflow blocks rather
+   **Accepted**, red for Rejected, pending for anything else, so a misconfigured workflow blocks rather
    than lets work through.
-5. **On merge**, the ticket moves to Done, and the AI usage from the PR's commit trailers (model, tokens, cost, turns)
-   is attached to it.
+5. **On merge**, the AI usage from the PR's commit trailers (model, tokens, cost, turns) is attached to the ticket.
+   Accepted is the final status, so the ticket doesn't move. If a PR is merged before its ticket was accepted
+   (possible where the check isn't enforced), the app comments on the ticket.
 6. **At the retro**, the *Ship-and-Tell Retro* Rovo agent summarises planned vs emergent work, AI cost and drift, for a
    sprint (Scrum) or the last N days (Kanban, 14 by default).
 
@@ -42,7 +43,7 @@ create two tickets.
 | GitHub `push` and `pull_request` webhooks → web trigger (HMAC-verified) | `src/handlers/webhook.js`, `src/lib/work-rules.js` |
 | Branch work: start, refine and propose the ticket (queue consumer, 900s timeout) | `src/handlers/work.js`, `src/lib/drafter.js` |
 | Merge gate: ticket status → GitHub commit status | `src/lib/gate.js`, `src/handlers/issueUpdated.js` |
-| On merge: usage from commit trailers, transition to Done | `src/handlers/finalise.js`, `src/lib/trailers.js` |
+| On merge: usage from commit trailers (and a comment if merged unaccepted) | `src/handlers/finalise.js`, `src/lib/trailers.js` |
 | Issue panel (UI Kit) | `src/frontend/index.jsx`, `src/handlers/resolver.js` |
 | Rovo retro agent + action | `manifest.yml`, `src/handlers/rovo.js` |
 | Branch ↔ PR ↔ issue links (Forge KVS) | `src/lib/store.js` |
@@ -54,12 +55,12 @@ create two tickets.
 ### 1. Jira project
 
 - Create a company-managed project (for example key `SHIP`) whose workflow has the statuses **In Progress**,
-  **Proposed**, **Accepted**, **Rejected** and **Done**.
-- Transitions the app uses: *(initial) → In Progress*, *In Progress → Proposed*, and *Accepted → Done*.
+  **Proposed**, **Accepted** and **Rejected**: In Progress → Proposed → Accepted / Rejected. Accepted is final.
+- New tickets should be created in **In Progress** (or have a transition to it). The app moves *In Progress → Proposed*.
 - Restrict *Proposed → Accepted* and *Proposed → Rejected* to a PM project role (rule: "User is in project role").
   This is the authorisation step; the app doesn't need its own. Remove any global "any status → Accepted/Rejected"
   transitions, or the restriction can be bypassed.
-- Board columns: **In Progress | Proposed | Accepted | Done | Rejected**.
+- Board columns: **In Progress | Proposed | Accepted | Rejected**.
 
 ### 2. Deploy and configure the app
 
@@ -80,7 +81,7 @@ forge deploy -e development             # variables take effect on the next depl
 forge webtrigger                        # copy the github-webhook URL
 ```
 
-Optional variables: `IN_PROGRESS_STATUS`, `PROPOSED_STATUS`, `REJECTED_STATUS`, `DONE_STATUS`, `ACCEPTED_STATUSES`,
+Optional variables: `IN_PROGRESS_STATUS`, `PROPOSED_STATUS`, `REJECTED_STATUS`, `ACCEPTED_STATUSES`,
 `IGNORED_BRANCH_PREFIXES`, `ISSUE_TYPE`, `LLM_MODEL`
 (defaults are in `src/lib/config.js`).
 
@@ -147,9 +148,10 @@ The main flow is wired up from end to end. Open TODOs are marked in the code (`g
 - Warn before the GitHub token expires (fine-grained tokens default to 30 days)
 - Abandoned branches (deleted without a PR) and PRs closed without merging leave their ticket behind
 - PRs from forks are ignored
+- Adopt PRs opened before the app was installed (on push, ask GitHub whether the branch already has an open PR)
 - Decide whether a big scope change on an accepted ticket should send it back to Proposed
 - Detect drift (planned vs shipped) and show it on the panel
-- Better matching of existing tickets (Teamwork Graph); decide whether a ticket shared by several PRs should wait for all of them before moving to Done
+- Better matching of existing tickets (Teamwork Graph)
 - Link from the commit status to a filtered Jira view; paginate sprint receipts
 - Atlassian MCP "draft a ticket at plan time" step (MCP bonus track)
 
