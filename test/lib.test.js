@@ -8,6 +8,7 @@ import { decideGate } from '../src/lib/gate-rules.js';
 import { parseDraft, parseRefinement, findIssueKey } from '../src/lib/draft-parse.js';
 import { shouldTrackPush, shouldPropose, shouldStart, canRewrite, encodeBranch } from '../src/lib/work-rules.js';
 import { buildRetroJql } from '../src/lib/retro-rules.js';
+import { withRetry } from '../src/lib/retry.js';
 
 const sign = (body, secret) => 'sha256=' + createHmac('sha256', secret).update(body).digest('hex');
 
@@ -130,4 +131,26 @@ test('retro: sprint when given, otherwise a clamped day window (Kanban)', () => 
   assert.equal(buildRetroJql({ projectKey: 'SHIP', days: 500 }).scope, 'last 90 days');
   assert.equal(buildRetroJql({ projectKey: 'SHIP', sprintId: '1 OR 1=1', days: 'x' }).scope, 'sprint 1'); // parseInt keeps JQL clean
   assert.equal(buildRetroJql({ projectKey: 'SHIP', sprintId: 'abc' }).scope, 'last 14 days');
+});
+
+test('retry: transient failures are retried, then succeed', async () => {
+  let calls = 0;
+  const waits = [];
+  const result = await withRetry(async () => { calls += 1; if (calls < 3) throw new Error('400 Bad Request'); return 'queued'; },
+    { sleep: async (ms) => waits.push(ms) });
+  assert.equal(result, 'queued');
+  assert.equal(calls, 3);
+  assert.deepEqual(waits, [500, 1500]);
+});
+
+test('retry: gives up after the last attempt, and never retries permanent errors', async () => {
+  let calls = 0;
+  await assert.rejects(withRetry(async () => { calls += 1; throw new Error('down'); }, { sleep: async () => {} }), /down/);
+  assert.equal(calls, 3);
+
+  calls = 0;
+  class PayloadTooBig extends Error {}
+  await assert.rejects(withRetry(async () => { calls += 1; throw new PayloadTooBig('too big'); },
+    { sleep: async () => {}, shouldRetry: (e) => !(e instanceof PayloadTooBig) }), /too big/);
+  assert.equal(calls, 1);
 });
