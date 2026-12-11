@@ -35,6 +35,7 @@ export const githubWebhook = async (request) => {
     headSha: pr.head.sha,
     title: pr.title,
     body: (pr.body || '').slice(0, 2000),
+    branch: pr.head.ref, // may already name the ticket, e.g. SHIP-12-fix-login
     url: pr.html_url,
     action: event.action,
     deliveryId: getHeader(request.headers, 'x-github-delivery'),

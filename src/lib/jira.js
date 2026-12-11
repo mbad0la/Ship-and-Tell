@@ -47,6 +47,12 @@ export const createProposedIssue = async ({ summary, description, epicKey }) => 
   return created.key;
 };
 
+/** A ticket's summary, or null if it doesn't exist (or the app can't see it). */
+export const getIssueSummary = async (issueKey) => {
+  const issue = await jira(route`/rest/api/3/issue/${issueKey}?fields=summary`);
+  return issue ? issue.fields.summary : null;
+};
+
 /** Rewrite a ticket's summary and description (used while it's still Proposed). */
 export const updateIssueText = async (issueKey, { summary, description }) => {
   await jira(route`/rest/api/3/issue/${issueKey}`, {

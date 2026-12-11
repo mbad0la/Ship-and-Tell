@@ -5,7 +5,8 @@ import { createHmac } from 'node:crypto';
 import { verifyGithubSignature, getHeader } from '../src/lib/signature.js';
 import { parseTrailers, summariseUsage } from '../src/lib/trailers.js';
 import { decideGate } from '../src/lib/gate-rules.js';
-import { parseDraft, parseRefinement, chooseMode } from '../src/lib/draft-parse.js';
+import { parseDraft, parseRefinement, chooseMode, findIssueKey } from '../src/lib/draft-parse.js';
+import { buildRetroJql } from '../src/lib/retro-rules.js';
 
 const sign = (body, secret) => 'sha256=' + createHmac('sha256', secret).update(body).digest('hex');
 
@@ -49,28 +50,14 @@ test('summarises usage across commits', () => {
 
 const names = { proposed: 'Proposed', rejected: 'Rejected' };
 
-test('gate: pending while drafting or while any ticket is Proposed', () => {
-  assert.equal(decideGate({}, names).state, 'pending');
-  const d = decideGate({ 'SHIP-1': 'Accepted', 'SHIP-2': 'Proposed' }, names);
-  assert.equal(d.state, 'pending');
-  assert.match(d.description, /SHIP-2/);
-});
-
-test('gate: failure if any ticket is Rejected, success when all accepted', () => {
-  assert.equal(decideGate({ 'SHIP-1': 'Rejected', 'SHIP-2': 'Proposed' }, names).state, 'failure');
-  assert.equal(decideGate({ 'SHIP-1': 'Accepted', 'SHIP-2': 'In Progress' }, names).state, 'success');
-  assert.equal(decideGate({ 'SHIP-1': null }, names).state, 'pending'); // deleted/unknown issue
-});
-
-test('draft: tolerates code fences and drops hallucinated keys and SHAs', () => {
-  const reply = '```json\n{"tickets":[' +
-    '{"action":"link","existingKey":"SHIP-9","commitShas":["a","zzz"]},' +
-    '{"action":"link","existingKey":"FAKE-1","summary":"Refactor auth","description":"d","commitShas":["b"]},' +
-    '{"action":"create","commitShas":["c"]}]}\n```';
-  const tickets = parseDraft(reply, ['a', 'b', 'c'], ['SHIP-9']);
-  assert.equal(tickets.length, 2); // the create with no summary is dropped
-  assert.deepEqual(tickets[0].commitShas, ['a']);
-  assert.equal(tickets[1].action, 'create'); // unknown key FAKE-1 downgraded to create
+test('gate: one ticket per PR decides the check', () => {
+  assert.equal(decideGate(null, null, names).state, 'pending'); // not drafted yet
+  assert.equal(decideGate('SHIP-1', 'Proposed', names).state, 'pending');
+  assert.equal(decideGate('SHIP-1', null, names).state, 'pending'); // deleted ticket
+  assert.equal(decideGate('SHIP-1', 'rejected', names).state, 'failure');
+  assert.equal(decideGate('SHIP-1', 'Accepted', names).state, 'success');
+  assert.equal(decideGate('SHIP-1', 'In Progress', names).state, 'success');
+  assert.match(decideGate('SHIP-1', 'Proposed', names).description, /SHIP-1/);
 });
 
 test('mode: draft only when a PR is raised, refine on later pushes', () => {
@@ -79,23 +66,35 @@ test('mode: draft only when a PR is raised, refine on later pushes', () => {
   assert.equal(chooseMode('synchronize', false), 'skip'); // PR raised before the app was installed
   assert.equal(chooseMode('synchronize', true), 'refine');
   assert.equal(chooseMode('reopened', true), 'refine');
-  assert.equal(chooseMode('opened', true), 'skip'); // never re-draft a PR that has tickets
+  assert.equal(chooseMode('opened', true), 'skip'); // never draft a second ticket
 });
 
-test('refine: keeps only this PR\'s tickets, never adds new ones', () => {
-  const reply = '{"tickets":[' +
-    '{"key":"SHIP-1","summary":"Fix login redirect","description":"d1","commitShas":["a","b"]},' +
-    '{"key":"SHIP-99","summary":"New thing","commitShas":["c"]}]}';
-  const tickets = parseRefinement(reply, ['a', 'b', 'c'], ['SHIP-1', 'SHIP-2']);
-  assert.deepEqual(tickets.map((t) => t.key), ['SHIP-1', 'SHIP-2']);
-  // "c" was given to an unknown ticket, so it falls back to the first ticket
-  assert.deepEqual(tickets[0].commitShas, ['a', 'b', 'c']);
-  assert.deepEqual(tickets[1], { key: 'SHIP-2', summary: null, description: null, commitShas: [] });
+test('explicit key in branch or title is found, other projects ignored', () => {
+  assert.equal(findIssueKey(['SHIP-12-fix-login', 'Fix login'], 'SHIP'), 'SHIP-12');
+  assert.equal(findIssueKey(['feature/ship-7_auth', ''], 'SHIP'), 'SHIP-7');
+  assert.equal(findIssueKey(['fix-login', 'SHIP-3: Fix login'], 'SHIP'), 'SHIP-3');
+  assert.equal(findIssueKey(['OTHER-12-fix', 'Fix'], 'SHIP'), null);
+  assert.equal(findIssueKey(['MYSHIP-12-fix'], 'SHIP'), null); // must not match inside another key
+  assert.equal(findIssueKey([undefined, null], 'SHIP'), null);
 });
 
-test('refine: a commit claimed twice stays on the first ticket; rebased SHAs are dropped', () => {
-  const reply = '{"tickets":[{"key":"SHIP-1","commitShas":["a","old"]},{"key":"SHIP-2","commitShas":["a","b"]}]}';
-  const [one, two] = parseRefinement(reply, ['a', 'b'], ['SHIP-1', 'SHIP-2']);
-  assert.deepEqual(one.commitShas, ['a']);
-  assert.deepEqual(two.commitShas, ['b']);
+test('draft: links a known candidate, otherwise creates one ticket', () => {
+  assert.deepEqual(parseDraft('{"ticket":{"action":"link","existingKey":"SHIP-9"}}', ['SHIP-9'], 'PR'), { action: 'link', existingKey: 'SHIP-9' });
+  // invented key -> create, falling back to the PR title for the summary
+  const created = parseDraft('```json\n{"ticket":{"action":"link","existingKey":"FAKE-1","epicKey":"FAKE-2"}}\n```', ['SHIP-9'], 'Fix login');
+  assert.deepEqual(created, { action: 'create', summary: 'Fix login', description: '', epicKey: null });
+});
+
+test('refine: returns the refreshed text, tolerating missing fields', () => {
+  assert.deepEqual(parseRefinement('{"ticket":{"summary":"Fix login and refactor auth"}}'), { summary: 'Fix login and refactor auth', description: null });
+  assert.deepEqual(parseRefinement('{}'), { summary: null, description: null });
+});
+
+test('retro: sprint when given, otherwise a clamped day window (Kanban)', () => {
+  assert.equal(buildRetroJql({ projectKey: 'SHIP', sprintId: '42' }).scope, 'sprint 42');
+  assert.match(buildRetroJql({ projectKey: 'SHIP' }).jql, /updated >= -14d/);
+  assert.equal(buildRetroJql({ projectKey: 'SHIP', days: 30 }).scope, 'last 30 days');
+  assert.equal(buildRetroJql({ projectKey: 'SHIP', days: 500 }).scope, 'last 90 days');
+  assert.equal(buildRetroJql({ projectKey: 'SHIP', sprintId: '1 OR 1=1', days: 'x' }).scope, 'sprint 1'); // parseInt keeps JQL clean
+  assert.equal(buildRetroJql({ projectKey: 'SHIP', sprintId: 'abc' }).scope, 'last 14 days');
 });

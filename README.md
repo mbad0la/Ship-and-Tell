@@ -4,28 +4,32 @@ A Forge app for Jira that creates tickets from your pull requests instead of mak
 Built for Codegeist 2026.
 
 With AI coding agents, work moves faster than the ticket ceremony around it, and a branch that started as a
-bug fix often turns into a refactor. Ship-and-Tell works the other way round:
+bug fix often turns into a refactor. Ship-and-Tell works the other way round. **Every PR has exactly one ticket:**
 
-1. **A PR is raised** (opened, or a draft marked ready for review). Claude (via Forge LLMs) reads the commits and diff,
-   splits the work into separate concerns, and either links existing tickets or creates new ones in a **Proposed** status.
-   This is the only time tickets are created.
-   **Every later push to the same PR refines those tickets** instead of creating new ones: commits are reassigned
-   (rebases and force-pushes are handled), and the text is updated. Tickets still in Proposed are rewritten; once a PM
-   has accepted a ticket, its fields are left alone and a comment describes the change. Tickets that existed before
-   the PR are never rewritten.
-2. **The PR is blocked.** The `ship-and-tell/tickets-accepted` commit status is `pending` until a PM accepts the tickets.
-3. **A PM accepts or rejects** by moving the tickets on the board. The commit status updates automatically, so the merge
-   button turns green (or the PR fails if a ticket is rejected).
-4. **On merge**, tickets move to Done, and the AI usage from the commit trailers (model, tokens, cost, turns) is attached to each one.
-5. **At the retro**, the *Ship-and-Tell Retro* Rovo agent summarises planned vs emergent work, AI cost and drift for the sprint.
+1. **A PR is raised** (opened, or a draft marked ready for review) and gets its ticket:
+   - if the branch name or PR title contains a project key (e.g. `SHIP-12-fix-login`), that ticket is linked;
+   - otherwise Claude (via Forge LLMs) reads the commits and diff and either links one open ticket that clearly
+     covers the work, or creates a new ticket in a **Proposed** status.
+
+   This is the only time a ticket is created. **Every later push to the same PR refines that ticket** so it describes
+   the whole PR. While it's still Proposed, its summary and description are rewritten; once a PM has accepted it, its
+   fields are left alone and a comment describes how the scope changed. Rejected tickets, and tickets that existed
+   before the PR, are never rewritten.
+2. **The PR is blocked.** The `ship-and-tell/tickets-accepted` commit status is `pending` until a PM accepts the ticket.
+3. **A PM accepts or rejects** by moving the ticket on the board. The commit status updates automatically, so the merge
+   button turns green, or the check fails if the ticket is rejected (until the PM moves it back to Proposed).
+4. **On merge**, the ticket moves to Done, and the AI usage from the PR's commit trailers (model, tokens, cost, turns)
+   is attached to it. A ticket can be shared by several PRs (e.g. a follow-up fix); usage is kept per PR and totalled.
+5. **At the retro**, the *Ship-and-Tell Retro* Rovo agent summarises planned vs emergent work, AI cost and drift, for a
+   sprint (Scrum) or the last N days (Kanban, 14 by default).
 
 ## How it fits together
 
 | Piece | Where |
 | --- | --- |
 | GitHub `pull_request` webhook → web trigger (HMAC-verified) | `src/handlers/webhook.js` |
-| Draft tickets when a PR is raised, refine them on later pushes (queue consumer, 900s timeout) | `src/handlers/reconcile.js`, `src/lib/drafter.js` |
-| Merge gate: Jira statuses → GitHub commit status | `src/lib/gate.js`, `src/handlers/issueUpdated.js` |
+| Find or draft the PR's ticket when it's raised, refine it on later pushes (queue consumer, 900s timeout) | `src/handlers/reconcile.js`, `src/lib/drafter.js` |
+| Merge gate: ticket status → GitHub commit status | `src/lib/gate.js`, `src/handlers/issueUpdated.js` |
 | On merge: usage from commit trailers, transition to Done | `src/handlers/finalise.js`, `src/lib/trailers.js` |
 | Issue panel (UI Kit) | `src/frontend/index.jsx`, `src/handlers/resolver.js` |
 | Rovo retro agent + action | `manifest.yml`, `src/handlers/rovo.js` |
@@ -104,7 +108,7 @@ The main flow is wired up from end to end. Open TODOs are marked in the code (`g
 - Retry once if the LLM's JSON doesn't parse
 - Decide whether a big scope change on an accepted ticket should send it back to Proposed
 - Detect drift (planned vs shipped) and show it on the panel
-- Better duplicate detection (searching per proposed summary, Teamwork Graph)
+- Better matching of existing tickets (Teamwork Graph); decide whether a ticket shared by several PRs should wait for all of them before moving to Done
 - Link from the commit status to a filtered Jira view; paginate sprint receipts
 - Atlassian MCP "draft a ticket at plan time" step (MCP bonus track)
 

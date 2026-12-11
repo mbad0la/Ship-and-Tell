@@ -4,4 +4,4 @@ export { githubWebhook } from './handlers/webhook';
 export { reconcilePr } from './handlers/reconcile';
 export { finalisePr } from './handlers/finalise';
 export { issueUpdated } from './handlers/issueUpdated';
-export { getSprintReceipts } from './handlers/rovo';
+export { getReceipts } from './handlers/rovo';
