@@ -144,6 +144,7 @@ The main flow is wired up from end to end. Open TODOs are marked in the code (`g
 - Real usage parsing in the Claude Code hook (`tools/ai-trailers/record-usage.js`)
 - Retry once if the LLM's JSON doesn't parse
 - Debounce refinement (every push calls Claude today)
+- Warn before the GitHub token expires (fine-grained tokens default to 30 days)
 - Abandoned branches (deleted without a PR) and PRs closed without merging leave their ticket behind
 - PRs from forks are ignored
 - Decide whether a big scope change on an accepted ticket should send it back to Proposed
