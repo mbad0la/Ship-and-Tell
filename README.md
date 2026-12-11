@@ -54,8 +54,12 @@ forge deploy -e development
 forge install -e development            # choose Jira and your site
 
 forge variables set -e development JIRA_PROJECT_KEY SHIP
-forge variables set -e development --encrypt GITHUB_TOKEN <fine-grained token: Commit statuses RW, Pull requests R, Contents R>
-forge variables set -e development --encrypt GITHUB_WEBHOOK_SECRET <random string>
+# Encrypted values can't be passed as arguments: omit the value and the CLI prompts for it.
+# GITHUB_TOKEN: fine-grained token for the demo repo with Commit statuses RW, Pull requests R, Contents R.
+forge variables set -e development --encrypt GITHUB_TOKEN
+forge variables set -e development --encrypt GITHUB_WEBHOOK_SECRET
+# Or generate the webhook secret, copy it to the clipboard for GitHub, and pipe it in without displaying it (macOS):
+#   openssl rand -hex 32 | tee >(pbcopy) | forge variables set -e development --encrypt --read-secret-value GITHUB_WEBHOOK_SECRET
 forge deploy -e development             # variables take effect on the next deploy
 
 forge webtrigger                        # copy the github-webhook URL
