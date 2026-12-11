@@ -1,29 +1,11 @@
 /**
- * Pure helpers for the ticket drafter: decide what to do with a PR event, build the prompts,
- * and validate the model's replies. Every PR has exactly one ticket.
+ * Pure helpers for the ticket drafter: build the prompts and validate the model's replies.
+ * Every branch (and so every PR) has exactly one ticket.
  */
 
 // Keep the prompt within a sensible size: patches can be huge.
 const MAX_PATCH_CHARS_PER_FILE = 1500;
 const MAX_FILES = 40;
-
-/**
- * Decide what a pull_request webhook should do.
- *
- * The PR's ticket is drafted only when the PR is raised. Every later push refines that same
- * ticket; it never creates another one.
- *
- * @param {string}  action     GitHub's pull_request action.
- * @param {boolean} hasTicket  Whether this PR already has its Ship-and-Tell ticket.
- * @returns {'draft'|'refine'|'skip'}
- */
-export const chooseMode = (action, hasTicket) => {
-  // "Raised" = opened ready for review, or a draft PR marked ready. Reopening a PR that
-  // already has a ticket carries on refining it.
-  const raised = ['opened', 'ready_for_review', 'reopened'].includes(action);
-  if (hasTicket) return ['synchronize', 'ready_for_review', 'reopened'].includes(action) ? 'refine' : 'skip';
-  return raised ? 'draft' : 'skip'; // e.g. pushes to a PR opened before the app was installed
-};
 
 /**
  * Find a ticket key the developer already put in the branch name or PR title, e.g.
@@ -39,8 +21,13 @@ export const findIssueKey = (texts, projectKey) => {
   return null;
 };
 
-const describeChanges = ({ pr, commits, files }) => ({
-  pullRequest: { title: pr.title, body: (pr.body || '').slice(0, 2000) },
+/**
+ * @param {{ branch: string, title?: string, body?: string }} work The branch, plus its PR's
+ *   title and description once a PR exists.
+ */
+const describeChanges = ({ work, commits, files }) => ({
+  branch: work.branch,
+  ...(work.title ? { pullRequest: { title: work.title, body: (work.body || '').slice(0, 2000) } } : {}),
   commits: commits.map((c) => ({ sha: c.sha, message: c.commit.message.slice(0, 1000) })),
   files: files.slice(0, MAX_FILES).map((f) => ({
     path: f.filename,
@@ -49,28 +36,28 @@ const describeChanges = ({ pr, commits, files }) => ({
   })),
 });
 
-export const buildDraftPrompt = ({ pr, commits, files, candidates }) =>
-  JSON.stringify({ ...describeChanges({ pr, commits, files }), candidateTickets: candidates });
+export const buildDraftPrompt = ({ work, commits, files, candidates }) =>
+  JSON.stringify({ ...describeChanges({ work, commits, files }), candidateTickets: candidates });
 
-export const buildRefinePrompt = ({ pr, commits, files, ticket }) =>
-  JSON.stringify({ ...describeChanges({ pr, commits, files }), ticket });
+export const buildRefinePrompt = ({ work, commits, files, ticket }) =>
+  JSON.stringify({ ...describeChanges({ work, commits, files }), ticket });
 
 /** Pull the first JSON object out of the model's reply (tolerates code fences). */
 const extractJson = (text) => JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1));
 
 /**
  * Validate the drafter's single ticket. An unknown key can't be linked (it may be invented),
- * so it becomes a new ticket — falling back to the PR title if the model gave no summary.
+ * so it becomes a new ticket, falling back to `fallbackSummary` if the model gave none.
  * @returns {{ action: 'link'|'create', existingKey?: string, summary?: string, description?: string, epicKey?: string }}
  */
-export const parseDraft = (text, candidateKeys, prTitle) => {
+export const parseDraft = (text, candidateKeys, fallbackSummary) => {
   const ticket = extractJson(text).ticket || {};
   if (ticket.action === 'link' && candidateKeys.includes(ticket.existingKey)) {
     return { action: 'link', existingKey: ticket.existingKey };
   }
   return {
     action: 'create',
-    summary: ticket.summary || prTitle,
+    summary: ticket.summary || fallbackSummary,
     description: ticket.description || '',
     epicKey: candidateKeys.includes(ticket.epicKey) ? ticket.epicKey : null,
   };

@@ -1,16 +1,18 @@
 import { Queue } from '@forge/events';
 import { config } from '../lib/config';
 import { verifyGithubSignature, getHeader } from '../lib/signature';
+import { shouldTrackPush, encodeBranch } from '../lib/work-rules';
 
-const reconcileQueue = new Queue({ key: 'reconcile-pr' });
+const workQueue = new Queue({ key: 'branch-work' });
 const finaliseQueue = new Queue({ key: 'finalise-pr' });
 
-// PR actions that may draft or refine tickets. The consumer decides which (see chooseMode):
-// tickets are drafted only when a PR is raised, and later pushes refine those same tickets.
-const RECONCILE_ACTIONS = ['opened', 'reopened', 'synchronize', 'ready_for_review'];
+// A draft PR marked ready, or a PR opened/reopened ready for review, is "raised": its ticket
+// moves to Proposed. Pushes to the PR's branch arrive as `push` events, so `synchronize`
+// (GitHub's PR-level echo of the same push) is ignored to avoid doing the work twice.
+const RAISED_ACTIONS = ['opened', 'reopened', 'ready_for_review'];
 
 /**
- * Web trigger for GitHub's `pull_request` webhook.
+ * Web trigger for GitHub's `push` and `pull_request` webhooks.
  *
  * Must answer quickly (GitHub times out after 10s), so it only verifies the signature and
  * hands work to a queue. Responses map to the static `outputs` declared in the manifest.
@@ -22,36 +24,71 @@ export const githubWebhook = async (request) => {
     return { outputKey: 'unauthorized' };
   }
 
-  if (getHeader(request.headers, 'x-github-event') !== 'pull_request') {
-    return { outputKey: 'ignored' }; // e.g. GitHub's initial "ping" event
-  }
-
+  const eventName = getHeader(request.headers, 'x-github-event');
   const event = JSON.parse(request.body);
-  const pr = event.pull_request;
-  const body = {
-    owner: event.repository.owner.login,
-    repo: event.repository.name,
-    number: pr.number,
-    headSha: pr.head.sha,
-    title: pr.title,
-    body: (pr.body || '').slice(0, 2000),
-    branch: pr.head.ref, // may already name the ticket, e.g. SHIP-12-fix-login
-    url: pr.html_url,
-    action: event.action,
-    deliveryId: getHeader(request.headers, 'x-github-delivery'),
-  };
+  const owner = event.repository?.owner?.login || event.repository?.owner?.name;
+  const repo = event.repository?.name;
 
-  // Draft PRs aren't "raised" yet; they're picked up when marked ready_for_review.
-  if (RECONCILE_ACTIONS.includes(event.action) && !pr.draft) {
-    // Concurrency key per PR so two quick pushes can't update its tickets at the same time.
-    await reconcileQueue.push({ body, concurrency: { key: `${body.owner}-${body.repo}-${body.number}`, limit: 1 } });
+  if (eventName === 'push') {
+    const decision = shouldTrackPush({
+      ref: event.ref,
+      deleted: event.deleted,
+      defaultBranch: event.repository.default_branch,
+      senderType: event.sender?.type,
+      commitCount: event.commits?.length || 0,
+      ignoredPrefixes: config.ignoredBranchPrefixes(),
+    });
+    if (!decision.track) {
+      console.log(`Ignoring push to ${owner}/${repo} ${event.ref}: ${decision.reason}`);
+      // TODO: when a branch with a ticket but no PR is deleted, comment on the ticket (abandoned work).
+      return { outputKey: 'ignored' };
+    }
+    await pushWork({
+      kind: 'push',
+      owner,
+      repo,
+      branch: decision.branch,
+      baseBranch: event.repository.default_branch,
+      headSha: event.after,
+    });
     return { outputKey: 'accepted' };
   }
 
-  if (event.action === 'closed' && pr.merged) {
-    await finaliseQueue.push({ body });
-    return { outputKey: 'accepted' };
+  if (eventName === 'pull_request') {
+    const pr = event.pull_request;
+
+    if (pr.head.repo?.full_name !== pr.base.repo?.full_name) {
+      // TODO: support PRs from forks (their branches live in another repository).
+      console.log(`Ignoring PR ${owner}/${repo}#${pr.number} from a fork`);
+      return { outputKey: 'ignored' };
+    }
+
+    if (RAISED_ACTIONS.includes(event.action) && !pr.draft) {
+      await pushWork({
+        kind: 'pr-raised',
+        owner,
+        repo,
+        branch: pr.head.ref,
+        baseBranch: pr.base.ref,
+        headSha: pr.head.sha,
+        pr: { number: pr.number, url: pr.html_url, title: pr.title, body: (pr.body || '').slice(0, 2000) },
+      });
+      return { outputKey: 'accepted' };
+    }
+
+    if (event.action === 'closed' && pr.merged) {
+      await finaliseQueue.push({ body: { owner, repo, number: pr.number } });
+      return { outputKey: 'accepted' };
+    }
+    // TODO: a PR closed without merging leaves its ticket in Proposed; decide what should happen.
   }
 
-  return { outputKey: 'ignored' };
+  return { outputKey: 'ignored' }; // e.g. GitHub's "ping", or PR events handled elsewhere
 };
+
+/**
+ * Queue branch work. Events for the same branch run one at a time, so a push and a PR opened
+ * moments later can't both create a ticket.
+ */
+const pushWork = (body) =>
+  workQueue.push({ body, concurrency: { key: encodeBranch(`${body.owner}/${body.repo}/${body.branch}`), limit: 1 } });

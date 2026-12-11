@@ -13,7 +13,10 @@ const jira = async (path, options = {}) => {
   });
   if (response.status === 404) return null;
   if (!response.ok) throw new Error(`Jira request failed: ${response.status} ${await response.text()}`);
-  return response.status === 204 ? null : response.json();
+  // Some writes (e.g. setting an issue property) return 200/201 with an empty body, so only
+  // parse when there's something to parse.
+  const text = await response.text();
+  return text ? JSON.parse(text) : null;
 };
 
 /** Plain text → minimal Atlassian Document Format, one paragraph per line. */
@@ -27,10 +30,10 @@ const toAdf = (text = '') => ({
 });
 
 /**
- * Create a ticket. It lands in the workflow's initial status, which should be "Proposed".
+ * Create a ticket in the workflow's initial status. Callers then move it to In Progress.
  * @returns {Promise<string>} The new issue key.
  */
-export const createProposedIssue = async ({ summary, description, epicKey }) => {
+export const createIssue = async ({ summary, description, epicKey }) => {
   const created = await jira(route`/rest/api/3/issue`, {
     method: 'POST',
     body: JSON.stringify({
@@ -95,6 +98,13 @@ export const findCandidateIssues = async (text) => {
     type: issue.fields.issuetype?.name,
     parent: issue.fields.parent?.key,
   }));
+};
+
+/** A ticket's status name and status category key ("new", "indeterminate" or "done"), or null if missing. */
+export const getStatusInfo = async (issueKey) => {
+  const issue = await jira(route`/rest/api/3/issue/${issueKey}?fields=status`);
+  if (!issue) return null;
+  return { name: issue.fields.status?.name, categoryKey: issue.fields.status?.statusCategory?.key };
 };
 
 /** Current status name of each issue, keyed by issue key. Missing issues map to null. */

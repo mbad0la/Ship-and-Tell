@@ -2,7 +2,7 @@ import { listPrCommits } from '../lib/github';
 import { transitionTo, updateReceipt, getReceipt } from '../lib/jira';
 import { summariseUsage } from '../lib/trailers';
 import { config } from '../lib/config';
-import { prKey, getPr, savePr } from '../lib/store';
+import { getWorkForPr, saveWork } from '../lib/store';
 
 /**
  * Queue consumer for merged PRs: attach the PR's AI usage (from commit trailers) to its ticket
@@ -10,8 +10,8 @@ import { prKey, getPr, savePr } from '../lib/store';
  */
 export const finalisePr = async (event) => {
   const { owner, repo, number } = event.body;
-  const key = prKey(owner, repo, number);
-  const record = await getPr(key);
+  const found = await getWorkForPr(owner, repo, number);
+  const record = found?.record;
   if (!record?.issueKey) {
     console.warn(`Merged PR ${owner}/${repo}#${number} has no Ship-and-Tell ticket; skipping`);
     return;
@@ -30,7 +30,7 @@ export const finalisePr = async (event) => {
   });
 
   // Mark the PR as merged so later status changes on the ticket stop updating its checks.
-  await savePr(key, { ...record, mergedAt: new Date().toISOString() });
+  await saveWork(found.key, { ...record, mergedAt: new Date().toISOString() });
 
   // TODO: if the ticket has other PRs still open, consider leaving it open until they merge.
   const moved = await transitionTo(record.issueKey, config.doneStatus());
