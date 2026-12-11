@@ -3,20 +3,21 @@ import { config } from './config';
 import { buildDraftPrompt, buildRefinePrompt, parseDraft, parseRefinement } from './draft-parse';
 
 /**
- * Ask Claude (via Forge LLMs) for the one Jira ticket that describes a PR, and keep it up to date.
+ * Ask Claude (via Forge LLMs) for the one Jira ticket that describes a branch's work, and keep
+ * it up to date as more commits arrive.
  */
 
-const DRAFT_PROMPT = `You write the single Jira ticket that describes a GitHub pull request, for a team that codes
-with AI agents. Every pull request has exactly one ticket. If one of the candidate tickets clearly covers the
-same work, link it. Otherwise propose a new ticket that covers everything in the PR, even if the work grew beyond
-its original goal. Never invent ticket keys that are not in the candidates.
+const DRAFT_PROMPT = `You write the single Jira ticket that describes the work on a git branch, for a team that codes
+with AI agents. Every branch, and the pull request raised from it, has exactly one ticket. If one of the candidate
+tickets clearly covers the same work, link it. Otherwise propose a new ticket that covers everything on the branch,
+even if the work grew beyond its original goal. Never invent ticket keys that are not in the candidates.
 
 Respond with JSON only, no prose, matching:
 {"ticket":{"action":"link"|"create","existingKey":"ABC-1 (link only)","summary":"imperative, <80 chars (create only)",
 "description":"what changed and why, 2-5 short lines (create only)","epicKey":"candidate epic key or null"}}`;
 
-const REFINE_PROMPT = `You keep a Jira ticket in step with the GitHub pull request it describes, after new commits.
-Rewrite the ticket's summary and description so they describe everything the pull request now does.
+const REFINE_PROMPT = `You keep a Jira ticket in step with the git branch (and pull request, if any) it describes,
+after new commits. Rewrite the ticket's summary and description so they describe everything the branch now does.
 Keep the original intent recognisable and mention any work that was added since.
 
 Respond with JSON only, no prose, matching:
@@ -38,20 +39,21 @@ const ask = async (system, user) => {
 };
 
 /**
- * When the PR is raised: link one existing ticket or propose a new one.
+ * First push on a branch: link one existing ticket or propose a new one.
+ * @param {{ branch: string, title?: string, body?: string }} work
  * @returns {Promise<{ ticket: object, usage: object }>} usage = tokens Ship-and-Tell itself spent.
  */
-export const draftTicket = async ({ pr, commits, files, candidates }) => {
-  const { text, usage } = await ask(DRAFT_PROMPT, buildDraftPrompt({ pr, commits, files, candidates }));
+export const draftTicket = async ({ work, commits, files, candidates, fallbackSummary }) => {
+  const { text, usage } = await ask(DRAFT_PROMPT, buildDraftPrompt({ work, commits, files, candidates }));
   // TODO: on a parse failure, retry once with the error message appended (see Forge LLMs error handling docs).
-  return { ticket: parseDraft(text, candidates.map((c) => c.key), pr.title), usage };
+  return { ticket: parseDraft(text, candidates.map((c) => c.key), fallbackSummary), usage };
 };
 
 /**
- * Later pushes: refresh the ticket's summary and description to match the whole PR.
- * @param {{ key: string, summary: string, description: string }} ticket The PR's ticket as last written.
+ * Later pushes: refresh the ticket's summary and description to match the whole branch.
+ * @param {{ key: string, summary: string, description: string }} ticket The ticket as last written.
  */
-export const refineTicket = async ({ pr, commits, files, ticket }) => {
-  const { text, usage } = await ask(REFINE_PROMPT, buildRefinePrompt({ pr, commits, files, ticket }));
+export const refineTicket = async ({ work, commits, files, ticket }) => {
+  const { text, usage } = await ask(REFINE_PROMPT, buildRefinePrompt({ work, commits, files, ticket }));
   return { refined: parseRefinement(text), usage };
 };

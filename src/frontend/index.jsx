@@ -34,7 +34,7 @@ const App = () => {
 
   if (error) return <SectionMessage appearance="error" title="Couldn't load the receipt">{error}</SectionMessage>;
   if (receipt === undefined) return <Spinner label="Loading receipt" />;
-  if (!receipt) return <Text>No pull request has shipped work for this ticket yet.</Text>;
+  if (!receipt) return <Text>No branch or pull request is linked to this ticket yet.</Text>;
 
   return (
     <Stack space="space.200">
@@ -42,10 +42,12 @@ const App = () => {
         <Lozenge appearance={receipt.origin === 'emergent' ? 'new' : 'default'}>
           {receipt.origin === 'emergent' ? 'Emergent' : 'Planned'}
         </Lozenge>
-        {receipt.pr && (
+        {receipt.pr ? (
           <Link href={receipt.pr.url} openNewTab>
-            {`${receipt.pr.repo}#${receipt.pr.number}: ${receipt.pr.title}`}
+            {`PR #${receipt.pr.number}: ${receipt.pr.title}`}
           </Link>
+        ) : (
+          receipt.branch && <Text>{`Branch ${receipt.branch.name} (no PR yet)`}</Text>
         )}
       </Inline>
 

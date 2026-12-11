@@ -5,7 +5,8 @@ import { createHmac } from 'node:crypto';
 import { verifyGithubSignature, getHeader } from '../src/lib/signature.js';
 import { parseTrailers, summariseUsage } from '../src/lib/trailers.js';
 import { decideGate } from '../src/lib/gate-rules.js';
-import { parseDraft, parseRefinement, chooseMode, findIssueKey } from '../src/lib/draft-parse.js';
+import { parseDraft, parseRefinement, findIssueKey } from '../src/lib/draft-parse.js';
+import { shouldTrackPush, shouldPropose, shouldStart, canRewrite, encodeBranch } from '../src/lib/work-rules.js';
 import { buildRetroJql } from '../src/lib/retro-rules.js';
 
 const sign = (body, secret) => 'sha256=' + createHmac('sha256', secret).update(body).digest('hex');
@@ -48,25 +49,57 @@ test('summarises usage across commits', () => {
 });
 
 
-const names = { proposed: 'Proposed', rejected: 'Rejected' };
+const names = { inProgress: 'In Progress', proposed: 'Proposed', rejected: 'Rejected', accepted: ['Accepted', 'Done'] };
 
-test('gate: one ticket per PR decides the check', () => {
+test('gate: only accepted statuses pass', () => {
   assert.equal(decideGate(null, null, names).state, 'pending'); // not drafted yet
   assert.equal(decideGate('SHIP-1', 'Proposed', names).state, 'pending');
+  assert.equal(decideGate('SHIP-1', 'In Progress', names).state, 'pending'); // the PR #1 hole, now closed
+  assert.equal(decideGate('SHIP-1', 'To Do', names).state, 'pending'); // misconfigured workflow stays blocked
   assert.equal(decideGate('SHIP-1', null, names).state, 'pending'); // deleted ticket
   assert.equal(decideGate('SHIP-1', 'rejected', names).state, 'failure');
   assert.equal(decideGate('SHIP-1', 'Accepted', names).state, 'success');
-  assert.equal(decideGate('SHIP-1', 'In Progress', names).state, 'success');
+  assert.equal(decideGate('SHIP-1', 'done', names).state, 'success');
   assert.match(decideGate('SHIP-1', 'Proposed', names).description, /SHIP-1/);
 });
 
-test('mode: draft only when a PR is raised, refine on later pushes', () => {
-  assert.equal(chooseMode('opened', false), 'draft');
-  assert.equal(chooseMode('ready_for_review', false), 'draft');
-  assert.equal(chooseMode('synchronize', false), 'skip'); // PR raised before the app was installed
-  assert.equal(chooseMode('synchronize', true), 'refine');
-  assert.equal(chooseMode('reopened', true), 'refine');
-  assert.equal(chooseMode('opened', true), 'skip'); // never draft a second ticket
+test('push: only real work on feature branches is tracked', () => {
+  const base = { ref: 'refs/heads/feature/login', defaultBranch: 'main', senderType: 'User', commitCount: 2, ignoredPrefixes: ['dependabot/'] };
+  assert.deepEqual(shouldTrackPush(base), { track: true, branch: 'feature/login' });
+  assert.equal(shouldTrackPush({ ...base, ref: 'refs/heads/main' }).track, false);
+  assert.equal(shouldTrackPush({ ...base, ref: 'refs/tags/v1.0' }).track, false);
+  assert.equal(shouldTrackPush({ ...base, deleted: true }).track, false);
+  assert.equal(shouldTrackPush({ ...base, senderType: 'Bot' }).track, false);
+  assert.equal(shouldTrackPush({ ...base, ref: 'refs/heads/dependabot/npm/x' }).track, false);
+  assert.equal(shouldTrackPush({ ...base, commitCount: 0 }).track, false); // branch created with no new commits
+});
+
+test('PR raised: ticket moves to Proposed only while work is in flight', () => {
+  assert.equal(shouldPropose('In Progress', names), true);
+  assert.equal(shouldPropose('To Do', names), true);
+  assert.equal(shouldPropose('Proposed', names), false); // already there (e.g. a queue retry)
+  assert.equal(shouldPropose('Accepted', names), false);
+  assert.equal(shouldPropose('Rejected', names), false);
+  assert.equal(shouldPropose('Done', names), false);
+});
+
+test('linking an existing ticket starts it only from the to-do category', () => {
+  assert.equal(shouldStart('new'), true);
+  assert.equal(shouldStart('indeterminate'), false);
+  assert.equal(shouldStart('done'), false);
+});
+
+test('refine: rewrite only app-created tickets before a PM has acted', () => {
+  assert.equal(canRewrite({ createdByApp: true, status: 'In Progress' }, names), true);
+  assert.equal(canRewrite({ createdByApp: true, status: 'Proposed' }, names), true);
+  assert.equal(canRewrite({ createdByApp: true, status: 'Accepted' }, names), false);
+  assert.equal(canRewrite({ createdByApp: false, status: 'In Progress' }, names), false);
+});
+
+test('branch names become valid KVS key parts', () => {
+  const encoded = encodeBranch('feature/fix login#2');
+  assert.match(encoded, /^[A-Za-z0-9_-]+$/);
+  assert.equal(Buffer.from(encoded, 'base64url').toString(), 'feature/fix login#2');
 });
 
 test('explicit key in branch or title is found, other projects ignored', () => {

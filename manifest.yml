@@ -11,7 +11,7 @@ modules:
       icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
 
   # ── GitHub ingress ────────────────────────────────────────────────────
-  # Public URL that GitHub's pull_request webhook posts to. Forge does not
+  # Public URL that GitHub's push and pull_request webhooks post to. Forge does not
   # authenticate web triggers, so the handler verifies GitHub's HMAC signature.
   webtrigger:
     - key: github-webhook
@@ -35,9 +35,9 @@ modules:
 
   # ── Background work (LLM calls can exceed the 25s function limit) ─────
   consumer:
-    - key: reconcile-consumer
-      queue: reconcile-pr
-      function: reconcile-fn
+    - key: branch-work-consumer
+      queue: branch-work
+      function: branch-work-fn
     - key: finalise-consumer
       queue: finalise-pr
       function: finalise-fn
@@ -65,7 +65,7 @@ modules:
       description: Summarises what actually shipped in a sprint, what it cost in AI usage, and where work drifted from plan.
       prompt: |
         You are a sprint retrospective assistant for a team that ships code with AI coding agents.
-        Tickets in this project are created and refined from pull requests ("receipts") by the
+        Tickets in this project are created and refined from branches and pull requests ("receipts") by the
         Ship-and-Tell app, and each receipt records the AI model, tokens and cost used to ship it.
 
         When asked about a sprint or a period of work, call the get-receipts action and then:
@@ -111,8 +111,8 @@ modules:
       handler: index.handler
     - key: github-webhook-fn
       handler: index.githubWebhook
-    - key: reconcile-fn
-      handler: index.reconcilePr
+    - key: branch-work-fn
+      handler: index.processBranchWork
       timeoutSeconds: 900
     - key: finalise-fn
       handler: index.finalisePr

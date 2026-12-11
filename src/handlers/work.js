@@ -1,0 +1,173 @@
+import { compareBranch, setCommitStatus } from '../lib/github';
+import {
+  createIssue, findCandidateIssues, getIssueSummary, getStatusInfo, updateIssueText, addComment, transitionTo, updateReceipt,
+} from '../lib/jira';
+import { draftTicket, refineTicket } from '../lib/drafter';
+import { findIssueKey } from '../lib/draft-parse';
+import { shouldPropose, shouldStart, canRewrite } from '../lib/work-rules';
+import { refreshGate } from '../lib/gate';
+import { config, statusNames } from '../lib/config';
+import { workKey, getWork, saveWork } from '../lib/store';
+
+/**
+ * Queue consumer for branch work. Every branch has exactly one ticket, and the PR raised from
+ * the branch carries the same ticket. Runs with a 900s timeout because it calls the LLM.
+ *
+ *   push (first)  → find or create the branch's ticket, move it to In Progress
+ *   push (later)  → refine the same ticket
+ *   PR raised     → move the ticket to Proposed; the PR check waits for a PM
+ *
+ * Events for one branch are processed one at a time (see the concurrency key in webhook.js).
+ */
+export const processBranchWork = async (event) => {
+  const { kind, owner, repo, branch, baseBranch, headSha, pr } = event.body;
+  const key = workKey(owner, repo, branch);
+  const record = { owner, repo, branch, pr: null, ...(await getWork(key)), baseBranch, headSha };
+  if (pr) record.pr = { number: pr.number, url: pr.url, title: pr.title };
+
+  // With a PR open, show "pending" on the new head commit straight away so nobody merges mid-update.
+  if (record.pr && !record.mergedAt) {
+    await setCommitStatus(owner, repo, headSha, 'pending', 'Ship-and-Tell is updating this PR\'s ticket…');
+  }
+
+  const { commits = [], files = [] } = await compareBranch(owner, repo, baseBranch, headSha);
+  record.commitShas = commits.map((c) => c.sha);
+  // What the LLM sees: the branch, plus the PR's title and description once there is one.
+  const work = { branch, title: record.pr?.title, body: pr?.body };
+
+  if (commits.length > 0) {
+    if (!record.issueKey) {
+      await start(key, record, { work, commits, files });
+    } else if (kind === 'push') {
+      await refine(record, { work, commits, files });
+    }
+  } else {
+    console.log(`${key} has no commits ahead of ${baseBranch}; nothing to draft or refine`);
+  }
+
+  if (kind === 'pr-raised' && record.issueKey) await propose(record);
+
+  await saveWork(key, record);
+  await refreshGate(record);
+};
+
+/**
+ * First push on a branch (or a PR raised from a branch we haven't seen): pick its one ticket.
+ *  1. A key in the branch name or PR title (e.g. SHIP-12-fix-login) → link it, no LLM call.
+ *  2. Otherwise Claude links one clearly matching open ticket, or a new ticket is created.
+ * Either way the ticket ends up In Progress.
+ */
+const start = async (key, record, { work, commits, files }) => {
+  const explicitKey = findIssueKey([record.branch, record.pr?.title], config.projectKey());
+  const explicitSummary = explicitKey ? await getIssueSummary(explicitKey) : null;
+
+  let ticket;
+  if (explicitSummary !== null) {
+    ticket = { action: 'link', existingKey: explicitKey, summary: explicitSummary };
+  } else {
+    const candidates = await findCandidateIssues(`${record.pr?.title || ''} ${commits.map((c) => c.commit.message.split('\n')[0]).join(' ')}`);
+    const { ticket: drafted, usage } = await draftTicket({ work, commits, files, candidates, fallbackSummary: record.pr?.title || humanise(record.branch) });
+    record.drafterUsage = addUsage(record.drafterUsage, usage);
+    ticket = drafted.action === 'link'
+      ? { ...drafted, summary: candidates.find((c) => c.key === drafted.existingKey)?.summary }
+      : drafted;
+  }
+
+  const createdByApp = ticket.action === 'create';
+  record.issueKey = createdByApp
+    ? await createIssue({ summary: ticket.summary, description: withSource(ticket.description, record), epicKey: ticket.epicKey })
+    : ticket.existingKey;
+  // What the ticket says, so refinement can update it without parsing Jira's rich text.
+  record.issue = { createdByApp, summary: ticket.summary || null, description: createdByApp ? ticket.description : null };
+
+  // Save the branch → ticket link immediately. If a later step fails and the queue retries,
+  // the retry sees the ticket and refines it instead of creating a duplicate.
+  await saveWork(key, record);
+  console.log(`${createdByApp ? 'Created' : 'Linked'} ${record.issueKey} for ${record.owner}/${record.repo} branch ${record.branch}`);
+
+  // New tickets start in the workflow's initial status; linked ones may still be To Do.
+  const status = await getStatusInfo(record.issueKey);
+  if (createdByApp || shouldStart(status?.categoryKey)) await moveTo(record.issueKey, config.inProgressStatus());
+
+  await updateReceipt(record.issueKey, {
+    branch: { repo: `${record.owner}/${record.repo}`, name: record.branch },
+    pr: record.pr,
+    origin: createdByApp ? 'emergent' : 'planned',
+    planned: createdByApp ? null : 'Existing ticket linked by Ship-and-Tell',
+    shipped: ticket.description || null,
+    commitShas: record.commitShas,
+  });
+};
+
+/**
+ * Later push: refresh the ticket so it describes everything on the branch.
+ *
+ * Ticket text belongs to the PM once they've acted on it, so:
+ * - created by Ship-and-Tell, still In Progress or Proposed → summary and description rewritten
+ * - already Accepted (or later)                              → fields kept, comment added
+ * - Rejected, or a ticket that existed before the branch     → never rewritten
+ * The receipt is updated in every case.
+ */
+const refine = async (record, { work, commits, files }) => {
+  const names = statusNames();
+  const status = await getStatusInfo(record.issueKey);
+
+  const { refined, usage } = await refineTicket({
+    work,
+    commits,
+    files,
+    ticket: { key: record.issueKey, summary: record.issue.summary || '', description: record.issue.description || '' },
+  });
+  record.drafterUsage = addUsage(record.drafterUsage, usage);
+
+  const changed =
+    (refined.summary && refined.summary !== record.issue.summary) ||
+    (refined.description && refined.description !== record.issue.description);
+  const rejected = status?.name?.toLowerCase() === names.rejected.toLowerCase();
+
+  if (changed && record.issue.createdByApp && !rejected) {
+    if (canRewrite({ createdByApp: true, status: status?.name, statusCategoryKey: status?.categoryKey }, names)) {
+      await updateIssueText(record.issueKey, { summary: refined.summary, description: withSource(refined.description, record) });
+      record.issue.summary = refined.summary || record.issue.summary;
+      record.issue.description = refined.description || record.issue.description;
+    } else {
+      // Accepted already: tell the PM what changed instead of silently rewriting what they approved.
+      await addComment(record.issueKey, `Ship-and-Tell: scope changed after new commits (up to ${record.headSha.slice(0, 7)}).\n${refined.description || refined.summary}`);
+      // TODO: decide with the team whether a big scope change should send the ticket back to Proposed.
+    }
+  }
+
+  await updateReceipt(record.issueKey, {
+    shipped: refined.description || record.issue.description || null,
+    commitShas: record.commitShas,
+    refinedAt: new Date().toISOString(),
+    refinedAtSha: record.headSha,
+  });
+};
+
+/** PR raised: the ticket moves to Proposed, unless a PM has already decided on it. */
+const propose = async (record) => {
+  const status = await getStatusInfo(record.issueKey);
+  if (shouldPropose(status?.name, statusNames())) await moveTo(record.issueKey, config.proposedStatus());
+  await updateReceipt(record.issueKey, { pr: record.pr });
+};
+
+/** Transition by status name, logging (not failing) when the workflow has no such transition. */
+const moveTo = async (issueKey, statusName) => {
+  const moved = await transitionTo(issueKey, statusName);
+  if (!moved) console.warn(`No transition to "${statusName}" available for ${issueKey}; check the project workflow`);
+};
+
+/** Append where the work lives: the PR once there is one, otherwise the branch. */
+const withSource = (description = '', record) =>
+  `${description}\n\n${record.pr ? `From PR: ${record.pr.url}` : `From branch: https://github.com/${record.owner}/${record.repo}/tree/${record.branch}`}`;
+
+/** "feature/fix-login_redirect" → "fix login redirect", used if the model gives no summary. */
+const humanise = (branch) => branch.split('/').pop().replace(/[-_]+/g, ' ').trim() || branch;
+
+/** Accumulate Ship-and-Tell's own LLM usage across the draft and every refinement. */
+const addUsage = (total = {}, usage = {}) => ({
+  input_tokens: (total.input_tokens || 0) + (usage.input_tokens || 0),
+  output_tokens: (total.output_tokens || 0) + (usage.output_tokens || 0),
+  calls: (total.calls || 0) + 1,
+});

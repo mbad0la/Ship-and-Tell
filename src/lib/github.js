@@ -22,13 +22,16 @@ const github = async (path, options = {}) => {
   return response.status === 204 ? null : response.json();
 };
 
+/**
+ * Everything on a branch that isn't on the base branch: commits (up to 250) and changed files.
+ * Used for branches with or without a PR, so ticket drafting works the same either way.
+ */
+export const compareBranch = (owner, repo, base, head) =>
+  github(`/repos/${owner}/${repo}/compare/${encodeURIComponent(base)}...${encodeURIComponent(head)}`);
+
 /** Commits on a PR (GitHub returns up to 250). */
 export const listPrCommits = (owner, repo, number) =>
   github(`/repos/${owner}/${repo}/pulls/${number}/commits?per_page=100`);
-
-/** Files changed in a PR, including a truncated `patch` per file. */
-export const listPrFiles = (owner, repo, number) =>
-  github(`/repos/${owner}/${repo}/pulls/${number}/files?per_page=100`);
 
 /**
  * Set the commit status that branch protection requires before merging.

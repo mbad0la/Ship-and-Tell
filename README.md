@@ -1,39 +1,51 @@
 # Ship-and-Tell
 
-A Forge app for Jira that creates tickets from your pull requests instead of making you create them first.
+A Forge app for Jira that creates tickets from the code your team pushes, instead of making you create them first.
 Built for Codegeist 2026.
 
 With AI coding agents, work moves faster than the ticket ceremony around it, and a branch that started as a
-bug fix often turns into a refactor. Ship-and-Tell works the other way round. **Every PR has exactly one ticket:**
+bug fix often turns into a refactor. Ship-and-Tell works the other way round. **Every branch, and the PR raised
+from it, has exactly one ticket:**
 
-1. **A PR is raised** (opened, or a draft marked ready for review) and gets its ticket:
-   - if the branch name or PR title contains a project key (e.g. `SHIP-12-fix-login`), that ticket is linked;
-   - otherwise Claude (via Forge LLMs) reads the commits and diff and either links one open ticket that clearly
-     covers the work, or creates a new ticket in a **Proposed** status.
+| When | What happens to the ticket |
+| --- | --- |
+| First push to a new branch | Found or created, then moved to **In Progress** |
+| Later pushes | Refined so it describes everything on the branch |
+| PR raised (opened, or a draft marked ready) | Moved to **Proposed**; the PR's check waits for a PM |
+| PM accepts | The check turns green and the PR can merge |
+| PR merged | Moved to **Done**, with the AI usage from the commits attached |
 
-   This is the only time a ticket is created. **Every later push to the same PR refines that ticket** so it describes
-   the whole PR. While it's still Proposed, its summary and description are rewritten; once a PM has accepted it, its
-   fields are left alone and a comment describes how the scope changed. Rejected tickets, and tickets that existed
-   before the PR, are never rewritten.
-2. **The PR is blocked.** The `ship-and-tell/tickets-accepted` commit status is `pending` until a PM accepts the ticket.
-3. **A PM accepts or rejects** by moving the ticket on the board. The commit status updates automatically, so the merge
-   button turns green, or the check fails if the ticket is rejected (until the PM moves it back to Proposed).
-4. **On merge**, the ticket moves to Done, and the AI usage from the PR's commit trailers (model, tokens, cost, turns)
-   is attached to it. A ticket can be shared by several PRs (e.g. a follow-up fix); usage is kept per PR and totalled.
-5. **At the retro**, the *Ship-and-Tell Retro* Rovo agent summarises planned vs emergent work, AI cost and drift, for a
+1. **First push.** If the branch name contains a project key (e.g. `SHIP-12-fix-login`), that ticket is linked.
+   Otherwise Claude (via Forge LLMs) reads the commits and diff and either links one open ticket that clearly covers
+   the work, or creates a new one. Either way it moves to In Progress, so work in flight shows up on the board
+   without anyone creating a ticket. Pushes to the default branch, bot pushes, ignored prefixes (`dependabot/`,
+   `renovate/`) and branches with no new commits are skipped.
+2. **Later pushes** refresh the same ticket. Tickets Ship-and-Tell created are rewritten while In Progress or Proposed;
+   once a PM has accepted one, its fields are left alone and a comment describes how the scope changed. Rejected
+   tickets, and tickets that existed before the branch, are never rewritten.
+3. **PR raised.** The ticket moves to Proposed, and the `ship-and-tell/tickets-accepted` commit status stays `pending`.
+4. **A PM accepts or rejects** by moving the ticket on the board. The check updates automatically: green only for
+   **Accepted** (or Done), red for Rejected, pending for anything else, so a misconfigured workflow blocks rather
+   than lets work through.
+5. **On merge**, the ticket moves to Done, and the AI usage from the PR's commit trailers (model, tokens, cost, turns)
+   is attached to it.
+6. **At the retro**, the *Ship-and-Tell Retro* Rovo agent summarises planned vs emergent work, AI cost and drift, for a
    sprint (Scrum) or the last N days (Kanban, 14 by default).
+
+Events for the same branch are processed one at a time, so pushing and opening a PR in quick succession can't
+create two tickets.
 
 ## How it fits together
 
 | Piece | Where |
 | --- | --- |
-| GitHub `pull_request` webhook → web trigger (HMAC-verified) | `src/handlers/webhook.js` |
-| Find or draft the PR's ticket when it's raised, refine it on later pushes (queue consumer, 900s timeout) | `src/handlers/reconcile.js`, `src/lib/drafter.js` |
+| GitHub `push` and `pull_request` webhooks → web trigger (HMAC-verified) | `src/handlers/webhook.js`, `src/lib/work-rules.js` |
+| Branch work: start, refine and propose the ticket (queue consumer, 900s timeout) | `src/handlers/work.js`, `src/lib/drafter.js` |
 | Merge gate: ticket status → GitHub commit status | `src/lib/gate.js`, `src/handlers/issueUpdated.js` |
 | On merge: usage from commit trailers, transition to Done | `src/handlers/finalise.js`, `src/lib/trailers.js` |
 | Issue panel (UI Kit) | `src/frontend/index.jsx`, `src/handlers/resolver.js` |
 | Rovo retro agent + action | `manifest.yml`, `src/handlers/rovo.js` |
-| PR ↔ issue links (Forge KVS) | `src/lib/store.js` |
+| Branch ↔ PR ↔ issue links (Forge KVS) | `src/lib/store.js` |
 | Per-ticket receipt (Jira issue property `ship-and-tell-receipt`) | `src/lib/jira.js` |
 | Commit trailer hooks for the coding repo | `tools/ai-trailers/` |
 
@@ -41,10 +53,13 @@ bug fix often turns into a refactor. Ship-and-Tell works the other way round. **
 
 ### 1. Jira project
 
-- Create a project (for example key `SHIP`) whose workflow has the statuses **Proposed** (initial), **Accepted**, **Rejected**, and **Done**.
-- Restrict the *Proposed → Accepted* and *Proposed → Rejected* transitions to a PM project role
-  (workflow condition: "User is in project role"). This is the authorisation step; the app doesn't need its own.
-- Add a **Proposed** column to the board so PMs can see what's waiting for them.
+- Create a company-managed project (for example key `SHIP`) whose workflow has the statuses **In Progress**,
+  **Proposed**, **Accepted**, **Rejected** and **Done**.
+- Transitions the app uses: *(initial) → In Progress*, *In Progress → Proposed*, and *Accepted → Done*.
+- Restrict *Proposed → Accepted* and *Proposed → Rejected* to a PM project role (rule: "User is in project role").
+  This is the authorisation step; the app doesn't need its own. Remove any global "any status → Accepted/Rejected"
+  transitions, or the restriction can be bypassed.
+- Board columns: **In Progress | Proposed | Accepted | Done | Rejected**.
 
 ### 2. Deploy and configure the app
 
@@ -65,13 +80,14 @@ forge deploy -e development             # variables take effect on the next depl
 forge webtrigger                        # copy the github-webhook URL
 ```
 
-Optional variables: `PROPOSED_STATUS`, `REJECTED_STATUS`, `DONE_STATUS`, `ISSUE_TYPE`, `LLM_MODEL`
+Optional variables: `IN_PROGRESS_STATUS`, `PROPOSED_STATUS`, `REJECTED_STATUS`, `DONE_STATUS`, `ACCEPTED_STATUSES`,
+`IGNORED_BRANCH_PREFIXES`, `ISSUE_TYPE`, `LLM_MODEL`
 (defaults are in `src/lib/config.js`).
 
 ### 3. GitHub repository
 
 - **Settings → Webhooks:** payload URL = the web trigger URL, content type `application/json`, secret = `GITHUB_WEBHOOK_SECRET`,
-  events: *Pull requests* only.
+  events: *Pushes* and *Pull requests*.
 - **Settings → Branches:** protect `main`, require the status check `ship-and-tell/tickets-accepted`.
 
 > **Private repositories:** everything works on a private repo (webhooks, drafting, refinement, and the commit status on the PR),
@@ -110,6 +126,9 @@ The main flow is wired up from end to end. Open TODOs are marked in the code (`g
 
 - Real usage parsing in the Claude Code hook (`tools/ai-trailers/record-usage.js`)
 - Retry once if the LLM's JSON doesn't parse
+- Debounce refinement (every push calls Claude today)
+- Abandoned branches (deleted without a PR) and PRs closed without merging leave their ticket behind
+- PRs from forks are ignored
 - Decide whether a big scope change on an accepted ticket should send it back to Proposed
 - Detect drift (planned vs shipped) and show it on the panel
 - Better matching of existing tickets (Teamwork Graph); decide whether a ticket shared by several PRs should wait for all of them before moving to Done
