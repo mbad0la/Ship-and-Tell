@@ -1,0 +1,137 @@
+modules:
+  # ── UI ────────────────────────────────────────────────────────────────
+  # Issue panel: shows the linked PR, planned-vs-shipped and AI cost.
+  jira:issuePanel:
+    - key: ship-and-tell-panel
+      resource: main
+      resolver:
+        function: resolver
+      render: native
+      title: Ship-and-Tell
+      icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+
+  # ── GitHub ingress ────────────────────────────────────────────────────
+  # Public URL that GitHub's pull_request webhook posts to. Forge does not
+  # authenticate web triggers, so the handler verifies GitHub's HMAC signature.
+  webtrigger:
+    - key: github-webhook
+      function: github-webhook-fn
+      urlFormat: v2
+      response:
+        type: static
+        outputs:
+          - key: accepted
+            statusCode: 202
+            contentType: application/json
+            body: '{"status":"accepted"}'
+          - key: ignored
+            statusCode: 200
+            contentType: application/json
+            body: '{"status":"ignored"}'
+          - key: unauthorized
+            statusCode: 401
+            contentType: application/json
+            body: '{"status":"unauthorized"}'
+
+  # ── Background work (LLM calls can exceed the 25s function limit) ─────
+  consumer:
+    - key: reconcile-consumer
+      queue: reconcile-pr
+      function: reconcile-fn
+    - key: finalise-consumer
+      queue: finalise-pr
+      function: finalise-fn
+
+  # ── Jira events ───────────────────────────────────────────────────────
+  # When a PM moves a Proposed ticket to Accepted, re-evaluate the PR gate.
+  trigger:
+    - key: issue-updated-trigger
+      function: issue-updated-fn
+      events:
+        - avi:jira:updated:issue
+      filter:
+        ignoreSelf: true
+
+  # ── Atlassian-hosted Claude for drafting tickets ──────────────────────
+  llm:
+    - key: ship-and-tell-llm
+      model:
+        - claude
+
+  # ── Rovo ──────────────────────────────────────────────────────────────
+  rovo:agent:
+    - key: retro-agent
+      name: Ship-and-Tell Retro
+      description: Summarises what actually shipped in a sprint, what it cost in AI usage, and where work drifted from plan.
+      prompt: |
+        You are a sprint retrospective assistant for a team that ships code with AI coding agents.
+        Tickets in this project are created and refined from pull requests ("receipts") by the
+        Ship-and-Tell app, and each receipt records the AI model, tokens and cost used to ship it.
+
+        When asked about a sprint, call the get-sprint-receipts action and then:
+        - separate planned work from emergent work (tickets proposed from PRs),
+        - call out the most expensive tickets and any with unusually many agent turns or retries,
+        - list tickets a PM rejected or that drifted from their original scope,
+        - suggest concrete improvements (clearer specs, splitting work, hotspots in the codebase).
+
+        Report cost at ticket and team level only. Never rank or single out individual people.
+        If data is missing, say so instead of guessing.
+      conversationStarters:
+        - Summarise the receipts for the current sprint
+        - Which tickets cost the most AI spend this sprint?
+        - Where did work drift from what was planned?
+      actions:
+        - get-sprint-receipts
+
+  action:
+    - key: get-sprint-receipts
+      name: Get sprint receipts
+      function: get-sprint-receipts-fn
+      actionVerb: GET
+      description: |
+        Fetch Ship-and-Tell receipts (linked PR, planned vs shipped, AI model, tokens and cost)
+        for every issue in a Jira sprint. Use this before answering any question about a sprint.
+      inputs:
+        sprintId:
+          title: Sprint ID
+          type: string
+          required: false
+          description: The Jira sprint ID. Leave empty to use the project's active sprint.
+
+  function:
+    - key: resolver
+      handler: index.handler
+    - key: github-webhook-fn
+      handler: index.githubWebhook
+    - key: reconcile-fn
+      handler: index.reconcilePr
+      timeoutSeconds: 900
+    - key: finalise-fn
+      handler: index.finalisePr
+      timeoutSeconds: 300
+    - key: issue-updated-fn
+      handler: index.issueUpdated
+    - key: get-sprint-receipts-fn
+      handler: index.getSprintReceipts
+
+resources:
+  - key: main
+    path: src/frontend/index.jsx
+
+permissions:
+  scopes:
+    - read:jira-work
+    - write:jira-work
+    - storage:app
+  external:
+    fetch:
+      backend:
+        - address: api.github.com
+          inScopeEUD: false
+
+app:
+  runtime:
+    name: nodejs24.x
+    memoryMB: 256
+    architecture: arm64
+  id: ari:cloud:ecosystem::app/16d59433-18a8-4909-b191-72b2c4e2c057

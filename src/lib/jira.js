@@ -1,0 +1,128 @@
+import api, { route } from '@forge/api';
+import { config, RECEIPT_PROPERTY, PROPOSED_LABEL } from './config';
+
+/**
+ * Jira REST helpers. Everything here runs in the background (queue consumers, triggers),
+ * where there is no user, so calls are made as the app.
+ */
+
+const jira = async (path, options = {}) => {
+  const response = await api.asApp().requestJira(path, {
+    ...options,
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...options.headers },
+  });
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error(`Jira request failed: ${response.status} ${await response.text()}`);
+  return response.status === 204 ? null : response.json();
+};
+
+/** Plain text → minimal Atlassian Document Format, one paragraph per line. */
+const toAdf = (text = '') => ({
+  type: 'doc',
+  version: 1,
+  content: text
+    .split('\n')
+    .filter((line) => line.trim())
+    .map((line) => ({ type: 'paragraph', content: [{ type: 'text', text: line }] })),
+});
+
+/**
+ * Create a ticket. It lands in the workflow's initial status, which should be "Proposed".
+ * @returns {Promise<string>} The new issue key.
+ */
+export const createProposedIssue = async ({ summary, description, epicKey }) => {
+  const created = await jira(route`/rest/api/3/issue`, {
+    method: 'POST',
+    body: JSON.stringify({
+      fields: {
+        project: { key: config.projectKey() },
+        issuetype: { name: config.issueType() },
+        summary: summary.slice(0, 255),
+        description: toAdf(description),
+        labels: [PROPOSED_LABEL],
+        ...(epicKey ? { parent: { key: epicKey } } : {}),
+      },
+    }),
+  });
+  return created.key;
+};
+
+/** Rewrite a ticket's summary and description (used while it's still Proposed). */
+export const updateIssueText = async (issueKey, { summary, description }) => {
+  await jira(route`/rest/api/3/issue/${issueKey}`, {
+    method: 'PUT',
+    body: JSON.stringify({
+      fields: {
+        ...(summary ? { summary: summary.slice(0, 255) } : {}),
+        ...(description ? { description: toAdf(description) } : {}),
+      },
+    }),
+  });
+};
+
+/** Add a plain-text comment to a ticket. */
+export const addComment = async (issueKey, text) => {
+  await jira(route`/rest/api/3/issue/${issueKey}/comment`, {
+    method: 'POST',
+    body: JSON.stringify({ body: toAdf(text) }),
+  });
+};
+
+/**
+ * Find existing open issues that might already cover this work, so the LLM can link
+ * instead of creating duplicates.
+ * TODO: improve recall — search per proposed summary, include epics, or use Teamwork Graph.
+ */
+export const findCandidateIssues = async (text) => {
+  // Strip characters that break JQL text search and keep it short.
+  const terms = text.replace(/["\\~*?^(){}[\]:!+-]/g, ' ').trim().slice(0, 200);
+  if (!terms) return [];
+  const jql = `project = "${config.projectKey()}" AND statusCategory != Done AND text ~ "${terms}" ORDER BY updated DESC`;
+  const result = await jira(route`/rest/api/3/search/jql`, {
+    method: 'POST',
+    body: JSON.stringify({ jql, maxResults: 15, fields: ['summary', 'status', 'issuetype', 'parent'] }),
+  });
+  return (result?.issues || []).map((issue) => ({
+    key: issue.key,
+    summary: issue.fields.summary,
+    status: issue.fields.status?.name,
+    type: issue.fields.issuetype?.name,
+    parent: issue.fields.parent?.key,
+  }));
+};
+
+/** Current status name of each issue, keyed by issue key. Missing issues map to null. */
+export const getStatuses = async (issueKeys) => {
+  if (issueKeys.length === 0) return {};
+  const result = await jira(route`/rest/api/3/search/jql`, {
+    method: 'POST',
+    body: JSON.stringify({ jql: `key in (${issueKeys.join(',')})`, maxResults: issueKeys.length, fields: ['status'] }),
+  });
+  const statuses = Object.fromEntries(issueKeys.map((key) => [key, null]));
+  for (const issue of result?.issues || []) statuses[issue.key] = issue.fields.status?.name;
+  return statuses;
+};
+
+/** Move an issue to the status with this name, if a transition to it exists. Returns true if moved. */
+export const transitionTo = async (issueKey, statusName) => {
+  const { transitions = [] } = (await jira(route`/rest/api/3/issue/${issueKey}/transitions`)) || {};
+  const transition = transitions.find((t) => t.to?.name?.toLowerCase() === statusName.toLowerCase());
+  if (!transition) return false;
+  await jira(route`/rest/api/3/issue/${issueKey}/transitions`, {
+    method: 'POST',
+    body: JSON.stringify({ transition: { id: transition.id } }),
+  });
+  return true;
+};
+
+export const getReceipt = (issueKey) =>
+  jira(route`/rest/api/3/issue/${issueKey}/properties/${RECEIPT_PROPERTY}`).then((p) => p?.value || null);
+
+/** Merge `patch` into the issue's receipt property. */
+export const updateReceipt = async (issueKey, patch) => {
+  const current = (await getReceipt(issueKey)) || {};
+  await jira(route`/rest/api/3/issue/${issueKey}/properties/${RECEIPT_PROPERTY}`, {
+    method: 'PUT',
+    body: JSON.stringify({ ...current, ...patch, updatedAt: new Date().toISOString() }),
+  });
+};
