@@ -152,8 +152,13 @@ const propose = async (record) => {
   await updateReceipt(record.issueKey, { pr: record.pr });
 };
 
-/** Transition by status name, logging (not failing) when the workflow has no such transition. */
+/**
+ * Transition by status name, logging (not failing) when the workflow has no such transition.
+ * Does nothing if the ticket is already there (e.g. the workflow creates tickets In Progress).
+ */
 const moveTo = async (issueKey, statusName) => {
+  const current = await getStatusInfo(issueKey);
+  if (current?.name?.toLowerCase() === statusName.toLowerCase()) return;
   const moved = await transitionTo(issueKey, statusName);
   if (!moved) console.warn(`No transition to "${statusName}" available for ${issueKey}; check the project workflow`);
 };
