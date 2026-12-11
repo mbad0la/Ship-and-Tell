@@ -70,7 +70,7 @@ forge install -e development            # choose Jira and your site
 
 forge variables set -e development JIRA_PROJECT_KEY SHIP
 # Encrypted values can't be passed as arguments: omit the value and the CLI prompts for it.
-# GITHUB_TOKEN: fine-grained token for the demo repo with Commit statuses RW, Pull requests R, Contents R.
+# GITHUB_TOKEN: fine-grained personal access token, see "GitHub token" below.
 forge variables set -e development --encrypt GITHUB_TOKEN
 forge variables set -e development --encrypt GITHUB_WEBHOOK_SECRET
 # Or generate the webhook secret, copy it to the clipboard for GitHub, and pipe it in without displaying it (macOS):
@@ -83,6 +83,23 @@ forge webtrigger                        # copy the github-webhook URL
 Optional variables: `IN_PROGRESS_STATUS`, `PROPOSED_STATUS`, `REJECTED_STATUS`, `DONE_STATUS`, `ACCEPTED_STATUSES`,
 `IGNORED_BRANCH_PREFIXES`, `ISSUE_TYPE`, `LLM_MODEL`
 (defaults are in `src/lib/config.js`).
+
+### GitHub token
+
+Create a **fine-grained personal access token** (Settings → Developer settings → Personal access tokens → Fine-grained):
+
+- **Repository access:** *Only select repositories* → the repo(s) whose PRs Ship-and-Tell should gate.
+- **Repository permissions** (per GitHub's [permissions for fine-grained tokens](https://docs.github.com/en/rest/authentication/permissions-required-for-fine-grained-personal-access-tokens)):
+
+  | Permission | Access | Used for |
+  | --- | --- | --- |
+  | Commit statuses | Read and write | `POST /repos/{owner}/{repo}/statuses/{sha}`, the merge gate |
+  | Contents | Read | `GET /repos/{owner}/{repo}/compare/{basehead}`, a branch's commits and diff |
+  | Pull requests | Read | `GET /repos/{owner}/{repo}/pulls/{number}/commits`, usage on merge |
+
+  GitHub adds *Metadata: read* itself; nothing else is needed. Webhooks don't use the token.
+- **Expiration:** the default is 30 days. Pick a date past the end of judging (3 February 2027) so the demo keeps working.
+- If the repo belongs to an organization that requires approval, the token stays *pending* until an owner approves it.
 
 ### 3. GitHub repository
 
