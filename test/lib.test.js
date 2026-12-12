@@ -62,7 +62,10 @@ test('gate: only accepted statuses pass', () => {
   assert.equal(decideGate('SHIP-1', 'Accepted', names).state, 'success');
   assert.equal(decideGate('SHIP-1', 'accepted', names).state, 'success'); // case-insensitive
   assert.equal(decideGate('SHIP-1', 'Done', names).state, 'pending'); // not an accepted status in this workflow
-  assert.match(decideGate('SHIP-1', 'Proposed', names).description, /SHIP-1/);
+  // Shown publicly on GitHub: no ticket keys, Jira or PM wording in any description.
+  for (const status of [null, 'Proposed', 'In Progress', 'Rejected', 'Accepted']) {
+    for (const key of [null, 'SHIP-1']) assert.doesNotMatch(decideGate(key, status, names).description, /SHIP|jira|PM|ticket/i);
+  }
 });
 
 test('push: only real work on feature branches is tracked', () => {

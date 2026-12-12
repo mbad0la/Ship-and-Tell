@@ -9,6 +9,9 @@
  * Only explicitly accepted statuses pass, so a misconfigured workflow keeps the PR blocked
  * rather than letting it through.
  *
+ * The descriptions are shown publicly on GitHub, so they stay neutral: no ticket keys, no
+ * mention of Jira or PMs. The details live on the Jira ticket.
+ *
  * Pure function so it can be unit-tested without Jira or GitHub.
  *
  * @param {string|null} issueKey The PR's ticket, or null if it hasn't been drafted.
@@ -19,19 +22,17 @@ export const decideGate = (issueKey, status, { proposed, rejected, accepted }) =
   const is = (name) => status?.toLowerCase() === name.toLowerCase();
 
   if (!issueKey) {
-    return { state: 'pending', description: 'Ship-and-Tell is preparing this PR\'s ticket.' };
+    return { state: 'pending', description: 'Preparing review.' };
   }
   if (!status) {
-    return { state: 'pending', description: `${issueKey} could not be found in Jira.` };
+    return { state: 'pending', description: 'Waiting for approval.' };
   }
   if (is(rejected)) {
-    return { state: 'failure', description: `${issueKey} was rejected by a PM. Discuss it, or close this PR.` };
+    return { state: 'failure', description: 'Not approved.' };
   }
   if (accepted.some(is)) {
-    return { state: 'success', description: `${issueKey} accepted (${status}).` };
+    return { state: 'success', description: 'Approved.' };
   }
-  if (is(proposed)) {
-    return { state: 'pending', description: `${issueKey} is awaiting PM acceptance.` };
-  }
-  return { state: 'pending', description: `${issueKey} is ${status}; it needs a PM to accept it.` };
+  // Proposed, In Progress, or anything unexpected: not approved yet.
+  return { state: 'pending', description: 'Waiting for approval.' };
 };
