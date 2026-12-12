@@ -2,6 +2,7 @@ import { listPrCommits } from '../lib/github';
 import { updateReceipt, getReceipt, getStatuses, addComment } from '../lib/jira';
 import { summariseUsage } from '../lib/trailers';
 import { statusNames } from '../lib/config';
+import { linkPr } from './work';
 import { getWorkForPr, saveWork } from '../lib/store';
 
 /**
@@ -33,6 +34,9 @@ export const finalisePr = async (event) => {
 
   // Mark the PR as merged so later status changes on the ticket stop updating its checks.
   await saveWork(found.key, { ...record, mergedAt: new Date().toISOString() });
+
+  // Show the PR as merged in the ticket's links (same link, updated in place).
+  if (record.pr) await linkPr(record.issueKey, { owner, repo, ...record.pr }, true);
 
   const { [record.issueKey]: status } = await getStatuses([record.issueKey]);
   const accepted = statusNames().accepted.some((name) => name.toLowerCase() === status?.toLowerCase());

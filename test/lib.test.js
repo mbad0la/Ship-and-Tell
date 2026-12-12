@@ -6,7 +6,7 @@ import { verifyGithubSignature, getHeader } from '../src/lib/signature.js';
 import { parseTrailers, summariseUsage } from '../src/lib/trailers.js';
 import { decideGate } from '../src/lib/gate-rules.js';
 import { parseDraft, parseRefinement, findIssueKey } from '../src/lib/draft-parse.js';
-import { shouldTrackPush, shouldPropose, shouldStart, canRewrite, encodeBranch } from '../src/lib/work-rules.js';
+import { shouldTrackPush, shouldPropose, shouldStart, canRewrite, encodeBranch, buildPrRemoteLink } from '../src/lib/work-rules.js';
 import { buildRetroJql } from '../src/lib/retro-rules.js';
 import { withRetry } from '../src/lib/retry.js';
 
@@ -153,4 +153,17 @@ test('retry: gives up after the last attempt, and never retries permanent errors
   await assert.rejects(withRetry(async () => { calls += 1; throw new PayloadTooBig('too big'); },
     { sleep: async () => {}, shouldRetry: (e) => !(e instanceof PayloadTooBig) }), /too big/);
   assert.equal(calls, 1);
+});
+
+test('PR remote link: stable id for updates, resolved once merged', () => {
+  const pr = { owner: 'mbad0la', repo: 'Ship-and-Tell', number: 4, url: 'https://github.com/mbad0la/Ship-and-Tell/pull/4', title: 'Link PRs in Jira' };
+  const open = buildPrRemoteLink(pr);
+  const merged = buildPrRemoteLink(pr, true);
+  assert.equal(open.globalId, 'github-pr=mbad0la/Ship-and-Tell#4');
+  assert.equal(merged.globalId, open.globalId); // same link, updated in place
+  assert.equal(open.object.title, 'Ship-and-Tell#4');
+  assert.equal(open.object.summary, 'Link PRs in Jira');
+  assert.equal(open.object.url, pr.url);
+  assert.equal(open.object.status.resolved, false);
+  assert.equal(merged.object.status.resolved, true);
 });

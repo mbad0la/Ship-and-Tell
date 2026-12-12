@@ -1,10 +1,10 @@
 import { compareBranch, setCommitStatus } from '../lib/github';
 import {
-  createIssue, findCandidateIssues, getIssueSummary, getStatusInfo, updateIssueText, addComment, transitionTo, updateReceipt,
+  createIssue, findCandidateIssues, getIssueSummary, getStatusInfo, updateIssueText, addComment, transitionTo, updateReceipt, upsertRemoteLink,
 } from '../lib/jira';
 import { draftTicket, refineTicket } from '../lib/drafter';
 import { findIssueKey } from '../lib/draft-parse';
-import { shouldPropose, shouldStart, canRewrite } from '../lib/work-rules';
+import { shouldPropose, shouldStart, canRewrite, buildPrRemoteLink } from '../lib/work-rules';
 import { refreshGate } from '../lib/gate';
 import { config, statusNames } from '../lib/config';
 import { workKey, getWork, saveWork } from '../lib/store';
@@ -145,11 +145,27 @@ const refine = async (record, { work, commits, files }) => {
   });
 };
 
-/** PR raised: the ticket moves to Proposed, unless a PM has already decided on it. */
+/**
+ * PR raised: the ticket moves to Proposed, unless a PM has already decided on it, and the PR
+ * shows up in the ticket's links.
+ */
 const propose = async (record) => {
   const status = await getStatusInfo(record.issueKey);
   if (shouldPropose(status?.name, statusNames())) await moveTo(record.issueKey, config.proposedStatus());
   await updateReceipt(record.issueKey, { pr: record.pr });
+  await linkPr(record.issueKey, { owner: record.owner, repo: record.repo, ...record.pr });
+};
+
+/**
+ * Show the PR in Jira's own links section. A nice-to-have, so a failure (e.g. issue linking
+ * turned off on the site) is logged rather than failing the whole event.
+ */
+export const linkPr = async (issueKey, pr, merged = false) => {
+  try {
+    await upsertRemoteLink(issueKey, buildPrRemoteLink(pr, merged));
+  } catch (error) {
+    console.warn(`Could not link ${pr.owner}/${pr.repo}#${pr.number} on ${issueKey}: ${error.message}`);
+  }
 };
 
 /**

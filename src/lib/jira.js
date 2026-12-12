@@ -131,6 +131,11 @@ export const transitionTo = async (issueKey, statusName) => {
   return true;
 };
 
+/** Create or update a remote link on the ticket (matched by the link's `globalId`). */
+export const upsertRemoteLink = async (issueKey, link) => {
+  await jira(route`/rest/api/3/issue/${issueKey}/remotelink`, { method: 'POST', body: JSON.stringify(link) });
+};
+
 export const getReceipt = (issueKey) =>
   jira(route`/rest/api/3/issue/${issueKey}/properties/${RECEIPT_PROPERTY}`).then((p) => p?.value || null);
 
