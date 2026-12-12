@@ -23,7 +23,7 @@ from it, has exactly one ticket:**
 2. **Later pushes** refresh the same ticket. Tickets Ship-and-Tell created are rewritten while In Progress or Proposed;
    once a PM has accepted one, its fields are left alone and a comment describes how the scope changed. Rejected
    tickets, and tickets that existed before the branch, are never rewritten.
-3. **PR raised.** The ticket moves to Proposed, and the `ship-and-tell/tickets-accepted` commit status stays `pending`.
+3. **PR raised.** The ticket moves to Proposed, and the `review/approval` commit status stays `pending`.
 4. **A PM accepts or rejects** by moving the ticket on the board. The check updates automatically: green only for
    **Accepted**, red for Rejected, pending for anything else, so a misconfigured workflow blocks rather
    than lets work through.
@@ -85,6 +85,12 @@ Optional variables: `IN_PROGRESS_STATUS`, `PROPOSED_STATUS`, `REJECTED_STATUS`, 
 `IGNORED_BRANCH_PREFIXES`, `ISSUE_TYPE`, `LLM_MODEL`
 (defaults are in `src/lib/config.js`).
 
+### What's visible on GitHub
+
+On public repositories anyone can see a PR's checks, so the check is deliberately generic: it's called
+`review/approval` and only says *Preparing review*, *Updating review…*, *Waiting for approval*, *Approved* or
+*Not approved*. Ticket keys, Jira and the approval workflow only appear in Jira.
+
 ### GitHub token
 
 Create a **fine-grained personal access token** (Settings → Developer settings → Personal access tokens → Fine-grained):
@@ -106,7 +112,7 @@ Create a **fine-grained personal access token** (Settings → Developer settings
 
 - **Settings → Webhooks:** payload URL = the web trigger URL, content type `application/json`, secret = `GITHUB_WEBHOOK_SECRET`,
   events: *Pushes* and *Pull requests*.
-- **Settings → Branches:** protect `main`, require the status check `ship-and-tell/tickets-accepted`.
+- **Settings → Branches:** protect `main`, require the status check `review/approval`.
 
 > **Private repositories:** everything works on a private repo (webhooks, drafting, refinement, and the commit status on the PR),
 > but **making the check required** needs GitHub Pro, Team or Enterprise for private repos. On a free personal account the

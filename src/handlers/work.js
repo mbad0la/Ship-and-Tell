@@ -27,7 +27,7 @@ export const processBranchWork = async (event) => {
 
   // With a PR open, show "pending" on the new head commit straight away so nobody merges mid-update.
   if (record.pr && !record.mergedAt) {
-    await setCommitStatus(owner, repo, headSha, 'pending', 'Ship-and-Tell is updating this PR\'s ticket…');
+    await setCommitStatus(owner, repo, headSha, 'pending', 'Updating review…');
   }
 
   const { commits = [], files = [] } = await compareBranch(owner, repo, baseBranch, headSha);

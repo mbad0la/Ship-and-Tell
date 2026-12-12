@@ -43,8 +43,12 @@ export const statusNames = () => ({
   accepted: config.acceptedStatuses(),
 });
 
-/** Commit status context shown on the GitHub PR and used in branch protection. */
-export const STATUS_CONTEXT = 'ship-and-tell/tickets-accepted';
+/**
+ * Commit status context shown on the GitHub PR and used in branch protection.
+ * Deliberately generic, like the status descriptions (see gate-rules.js): PRs on public repos
+ * are visible to anyone, and the check shouldn't reveal how the approval works.
+ */
+export const STATUS_CONTEXT = 'review/approval';
 
 /** Jira issue property that holds the receipt shown in the panel and read by Rovo. */
 export const RECEIPT_PROPERTY = 'ship-and-tell-receipt';
