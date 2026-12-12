@@ -51,3 +51,26 @@ export const canRewrite = ({ createdByApp, status, statusCategoryKey }, names) =
  * so encode them (base64url only uses A-Z, a-z, 0-9, "-" and "_").
  */
 export const encodeBranch = (branch) => Buffer.from(branch, 'utf8').toString('base64url');
+
+/**
+ * The Jira remote link that shows a ticket's PR in Jira's own "links" section.
+ *
+ * `globalId` identifies the PR, so posting again updates the same link (e.g. to mark it
+ * merged) instead of adding a second one. Jira sets any field left out to null, so the
+ * whole link is always sent.
+ *
+ * @param {{ owner: string, repo: string, number: number, url: string, title: string }} pr
+ * @param {boolean} merged  Merged PRs show as resolved (struck through) in Jira.
+ */
+export const buildPrRemoteLink = ({ owner, repo, number, url, title }, merged = false) => ({
+  globalId: `github-pr=${owner}/${repo}#${number}`.slice(0, 255),
+  application: { type: 'com.github', name: 'GitHub' },
+  relationship: 'Pull request',
+  object: {
+    url,
+    title: `${repo}#${number}`,
+    summary: title,
+    icon: { url16x16: 'https://github.com/favicon.ico', title: 'Pull request' },
+    status: { resolved: merged, icon: { url16x16: 'https://github.com/favicon.ico', title: merged ? 'Merged' : 'Open' } },
+  },
+});
