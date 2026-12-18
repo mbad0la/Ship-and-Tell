@@ -73,3 +73,11 @@ export const commentOnPr = (owner, repo, number, body) =>
 /** Close a PR without merging it. Its branch is left in place. */
 export const closePr = (owner, repo, number) =>
   github(`/repos/${owner}/${repo}/pulls/${number}`, { method: 'PATCH', body: JSON.stringify({ state: 'closed' }) });
+
+/**
+ * Merge a PR. `sha` must be the PR's current head, so a commit pushed after review is never
+ * merged unseen (GitHub answers 409 instead). Needs the token's Contents: write permission.
+ * @param {'merge' | 'squash' | 'rebase'} method
+ */
+export const mergePr = (owner, repo, number, sha, method) =>
+  github(`/repos/${owner}/${repo}/pulls/${number}/merge`, { method: 'PUT', body: JSON.stringify({ sha, merge_method: method }) });

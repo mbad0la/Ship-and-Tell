@@ -82,3 +82,6 @@ export const latestPerWorkflow = (runs = []) => {
   }
   return [...latest.values()].map(({ name, status, conclusion }) => ({ name, status, conclusion }));
 };
+
+/** Is this one of the workflow's accepted statuses (case-insensitive)? */
+export const isAccepted = (status, names) => names.accepted.some((name) => same(status, name));

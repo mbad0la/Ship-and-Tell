@@ -29,6 +29,8 @@ export const config = {
   // Statuses that let the PR merge. Anything else keeps the check pending.
   acceptedStatuses: () => list(process.env.ACCEPTED_STATUSES, 'Accepted'),
   issueType: () => process.env.ISSUE_TYPE || 'Task',
+  // How an accepted PR is merged: merge (a merge commit), squash or rebase.
+  mergeMethod: () => process.env.MERGE_METHOD || 'merge',
 
   // Branches that never get a ticket (bots, release tooling). Comma-separated prefixes.
   ignoredBranchPrefixes: () => list(process.env.IGNORED_BRANCH_PREFIXES, 'dependabot/,renovate/'),

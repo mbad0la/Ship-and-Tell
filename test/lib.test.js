@@ -4,12 +4,12 @@ import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { verifyGithubSignature, getHeader } from '../src/lib/signature.js';
 import { parseTrailers, summariseUsage } from '../src/lib/trailers.js';
-import { decideGate, shouldCloseOnReject, REJECTED_PR_COMMENT } from '../src/lib/gate-rules.js';
+import { decideGate, shouldCloseOnReject, shouldMergeOnAccept, REJECTED_PR_COMMENT } from '../src/lib/gate-rules.js';
 import { parseDraft, parseRefinement, findIssueKey } from '../src/lib/draft-parse.js';
 import { shouldTrackPush, shouldPropose, shouldStart, canRewrite, encodeBranch, buildPrRemoteLink, addPusher, buildSourceFooter } from '../src/lib/work-rules.js';
 import { buildRetroJql } from '../src/lib/retro-rules.js';
 import { withRetry } from '../src/lib/retry.js';
-import { decideReadiness, decideReadyMove, latestPerWorkflow } from '../src/lib/review-rules.js';
+import { decideReadiness, decideReadyMove, latestPerWorkflow, isAccepted } from '../src/lib/review-rules.js';
 
 const sign = (body, secret) => 'sha256=' + createHmac('sha256', secret).update(body).digest('hex');
 
@@ -252,4 +252,21 @@ test('CI runs: only the latest run of each workflow counts', () => {
   ]);
   assert.deepEqual(latestPerWorkflow(), []);
   assert.equal(decideReadiness({ checkRuns: latestPerWorkflow(runs.slice(0, 2)), ownContext: 'review/approval' }).state, 'ready');
+});
+
+test('accept: merge an open PR that has not been merged or closed', () => {
+  const success = { state: 'success' };
+  const open = { pr: { number: 3 } };
+  assert.equal(shouldMergeOnAccept(success, open), true);
+  assert.equal(shouldMergeOnAccept({ state: 'pending' }, open), false);
+  assert.equal(shouldMergeOnAccept({ state: 'failure' }, open), false);
+  assert.equal(shouldMergeOnAccept(null, open), false);
+  assert.equal(shouldMergeOnAccept(success, { pr: null }), false);
+  assert.equal(shouldMergeOnAccept(success, { ...open, mergedAt: '2026-12-18' }), false);
+  assert.equal(shouldMergeOnAccept(success, { ...open, closedOnRejectAt: '2026-12-18' }), false);
+
+  const names = { accepted: ['Accepted', 'Done'] };
+  assert.equal(isAccepted('accepted', names), true);
+  assert.equal(isAccepted('Proposed', names), false);
+  assert.equal(isAccepted(null, names), false);
 });

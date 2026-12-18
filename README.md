@@ -13,7 +13,7 @@ from it, has exactly one ticket:**
 | Later pushes | Refined so it describes everything on the branch |
 | PR raised (opened, or a draft marked ready) | Moved to **Proposed** once CI is green and no changes are requested; the PR's check waits for a PM |
 | CI fails, or a reviewer requests changes | Moved to **Blocked**, with the reason in a comment; back to Proposed once fixed |
-| PM accepts | The check turns green and the PR can merge. **Accepted is final.** |
+| PM accepts | The check turns green and the PR is **merged** (if CI is still green and no changes are requested). **Accepted is final.** |
 | PM rejects | The check turns red and the PR is closed with a neutral comment (the branch is kept, so it can be reopened) |
 | PR merged | Stays Accepted; the AI usage from the commits is attached |
 
@@ -33,6 +33,9 @@ from it, has exactly one ticket:**
 4. **A PM accepts or rejects** by moving the ticket on the board. The check updates automatically: green only for
    **Accepted**, red for Rejected, pending for anything else, so a misconfigured workflow blocks rather
    than lets work through. A rejected ticket also closes its PR, once, with a neutral comment.
+   An accepted ticket **merges its PR**: only the exact commit the PM accepted, and only while CI is green and no
+   changes are requested. If it can't merge yet, the ticket gets a comment saying why; a PR that was still waiting
+   for CI is merged once CI passes. A later PR or push on an accepted ticket is never merged without a PM.
 5. **On merge**, the AI usage from the PR's commit trailers (model, tokens, cost, turns) is attached to the ticket.
    Accepted is the final status, so the ticket doesn't move. If a PR is merged before its ticket was accepted
    (possible where the check isn't enforced), the app comments on the ticket.
@@ -91,7 +94,7 @@ forge webtrigger                        # copy the github-webhook URL
 ```
 
 Optional variables: `IN_PROGRESS_STATUS`, `PROPOSED_STATUS`, `BLOCKED_STATUS`, `REJECTED_STATUS`, `ACCEPTED_STATUSES`,
-`IGNORED_BRANCH_PREFIXES`, `ISSUE_TYPE`, `LLM_MODEL`
+`IGNORED_BRANCH_PREFIXES`, `ISSUE_TYPE`, `LLM_MODEL`, `MERGE_METHOD` (`merge`, `squash` or `rebase`)
 (defaults are in `src/lib/config.js`).
 
 ### What's visible on GitHub
@@ -112,7 +115,7 @@ Create a **fine-grained personal access token** (Settings → Developer settings
   | --- | --- | --- |
   | Actions | Read | `GET /repos/{owner}/{repo}/actions/runs?head_sha=`, CI results (fine-grained tokens can't have *Checks*, so CI is read from Actions workflow runs) |
   | Commit statuses | Read and write | `POST /repos/{owner}/{repo}/statuses/{sha}`, the merge gate; reading other CI statuses |
-  | Contents | Read | `GET /repos/{owner}/{repo}/compare/{basehead}`, a branch's commits and diff |
+  | Contents | Read and write | `GET /repos/{owner}/{repo}/compare/{basehead}`, a branch's commits and diff; `PUT /repos/{owner}/{repo}/pulls/{number}/merge`, merging an accepted PR |
   | Pull requests | Read and write | `GET /repos/{owner}/{repo}/pulls/{number}/commits` and `/reviews`, usage on merge and requested changes; close a rejected PR and comment on it |
 
   GitHub adds *Metadata: read* itself; nothing else is needed. Webhooks don't use the token.

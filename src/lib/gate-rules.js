@@ -52,3 +52,13 @@ export const REJECTED_PR_COMMENT = 'Closed: not approved in review. The branch i
  */
 export const shouldCloseOnReject = (decision, record) =>
   decision?.state === 'failure' && Boolean(record.pr) && !record.mergedAt && !record.closedOnRejectAt;
+
+/**
+ * Merge the PR when its ticket has just been accepted: only an open PR that hasn't been merged
+ * or closed by a rejection. Readiness (CI, reviews) is checked separately, right before merging.
+ *
+ * @param {{ state: string } | null} decision The gate decision just pushed to the PR.
+ * @param {{ pr?: object | null, mergedAt?: string, closedOnRejectAt?: string }} record
+ */
+export const shouldMergeOnAccept = (decision, record) =>
+  decision?.state === 'success' && Boolean(record.pr) && !record.mergedAt && !record.closedOnRejectAt;
