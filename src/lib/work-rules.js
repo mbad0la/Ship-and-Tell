@@ -3,7 +3,8 @@
  *
  *   first push on a branch → ticket found or created, moved to In Progress
  *   later pushes           → same ticket refined
- *   PR raised              → ticket moved to Proposed (PM decides)
+ *   PR raised              → ticket moved to Proposed once CI is green and no changes are requested,
+ *                            otherwise Blocked (see review-rules.js); then a PM decides
  *   PM accepts             → PR check passes
  */
 

@@ -1,5 +1,5 @@
 import { Queue, TooManyEventsError, PayloadTooBigError, InvalidPushSettingsError, InvalidQueueNameError } from '@forge/events';
-import { config } from '../lib/config';
+import { config, STATUS_CONTEXT } from '../lib/config';
 import { withRetry } from '../lib/retry';
 import { verifyGithubSignature, getHeader } from '../lib/signature';
 import { shouldTrackPush, encodeBranch } from '../lib/work-rules';
@@ -82,6 +82,28 @@ export const githubWebhook = async (request) => {
       return { outputKey: 'accepted' };
     }
     // TODO: a PR closed without merging leaves its ticket in Proposed; decide what should happen.
+  }
+
+  // CI results and reviews decide whether the ticket is ready for a PM (Proposed) or Blocked.
+  // Each only queues a re-evaluation of the branch; the worker reads the current state from GitHub.
+  if (eventName === 'pull_request_review' && ['submitted', 'dismissed'].includes(event.action)) {
+    const pr = event.pull_request;
+    if (pr.head.repo?.full_name !== pr.base.repo?.full_name) return { outputKey: 'ignored' }; // forks: see above
+    await pushWork({ kind: 'evaluate', owner, repo, branch: pr.head.ref, headSha: pr.head.sha });
+    return { outputKey: 'accepted' };
+  }
+
+  if (eventName === 'check_suite' && event.action === 'completed' && event.check_suite?.head_branch) {
+    await pushWork({ kind: 'evaluate', owner, repo, branch: event.check_suite.head_branch, headSha: event.check_suite.head_sha });
+    return { outputKey: 'accepted' };
+  }
+
+  // Older CI integrations report commit statuses. Our own review/approval status is skipped, or
+  // every gate update would trigger another evaluation.
+  if (eventName === 'status' && event.context !== STATUS_CONTEXT && event.state !== 'pending') {
+    const branches = (event.branches || []).filter((branch) => branch.commit?.sha === event.sha);
+    for (const branch of branches) await pushWork({ kind: 'evaluate', owner, repo, branch: branch.name, headSha: event.sha });
+    return { outputKey: branches.length > 0 ? 'accepted' : 'ignored' };
   }
 
   return { outputKey: 'ignored' }; // e.g. GitHub's "ping", or PR events handled elsewhere

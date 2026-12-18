@@ -1,12 +1,13 @@
-import { compareBranch, setCommitStatus } from '../lib/github';
+import { compareBranch, setCommitStatus, listCheckRuns, listStatuses, listPrReviews } from '../lib/github';
 import {
   createIssue, findCandidateIssues, getIssueSummary, getStatusInfo, updateIssueText, addComment, transitionTo, updateReceipt, upsertRemoteLink,
 } from '../lib/jira';
 import { draftTicket, refineTicket } from '../lib/drafter';
 import { findIssueKey } from '../lib/draft-parse';
-import { shouldPropose, shouldStart, canRewrite, buildPrRemoteLink } from '../lib/work-rules';
+import { shouldStart, canRewrite, buildPrRemoteLink } from '../lib/work-rules';
+import { decideReadiness, decideReadyMove } from '../lib/review-rules';
 import { refreshGate } from '../lib/gate';
-import { config, statusNames } from '../lib/config';
+import { config, statusNames, STATUS_CONTEXT } from '../lib/config';
 import { workKey, getWork, saveWork } from '../lib/store';
 
 /**
@@ -15,13 +16,16 @@ import { workKey, getWork, saveWork } from '../lib/store';
  *
  *   push (first)  → find or create the branch's ticket, move it to In Progress
  *   push (later)  → refine the same ticket
- *   PR raised     → move the ticket to Proposed; the PR check waits for a PM
+ *   PR raised     → once CI is green and no changes are requested, move the ticket to Proposed
+ *                   (the PR check then waits for a PM); failing CI or a review moves it to Blocked
+ *   evaluate      → CI finished or a review was left: re-check Proposed vs Blocked
  *
  * Events for one branch are processed one at a time (see the concurrency key in webhook.js).
  */
 export const processBranchWork = async (event) => {
   const { kind, owner, repo, branch, baseBranch, headSha, pr } = event.body;
   const key = workKey(owner, repo, branch);
+  if (kind === 'evaluate') return reEvaluate(key, headSha);
   const record = { owner, repo, branch, pr: null, ...(await getWork(key)), baseBranch, headSha };
   if (pr) record.pr = { number: pr.number, url: pr.url, title: pr.title };
 
@@ -146,14 +150,48 @@ const refine = async (record, { work, commits, files }) => {
 };
 
 /**
- * PR raised: the ticket moves to Proposed, unless a PM has already decided on it, and the PR
- * shows up in the ticket's links.
+ * PR raised: the PR shows up in the ticket's links, and the ticket moves to Proposed if the PR is
+ * ready for review (or Blocked if it isn't). A PM's decision is never undone.
  */
 const propose = async (record) => {
-  const status = await getStatusInfo(record.issueKey);
-  if (shouldPropose(status?.name, statusNames())) await moveTo(record.issueKey, config.proposedStatus());
   await updateReceipt(record.issueKey, { pr: record.pr });
   await linkPr(record.issueKey, { owner: record.owner, repo: record.repo, ...record.pr });
+  await evaluateReadiness(record);
+};
+
+/**
+ * CI finished or a review arrived. Only the branch's current head counts: results for an older
+ * commit are ignored, since a newer push will be evaluated when its own CI reports back.
+ */
+const reEvaluate = async (key, headSha) => {
+  const record = await getWork(key);
+  if (!record?.issueKey || !record.pr || record.mergedAt) return;
+  if (record.headSha !== headSha) {
+    console.log(`Skipping readiness for ${key}: ${headSha.slice(0, 7)} is no longer the head`);
+    return;
+  }
+  await evaluateReadiness(record);
+};
+
+/** Read CI and reviews for the PR's head commit and move the ticket to Proposed or Blocked. */
+const evaluateReadiness = async (record) => {
+  const { owner, repo, headSha } = record;
+  const [checkRuns, statuses, reviews] = await Promise.all([
+    listCheckRuns(owner, repo, headSha),
+    listStatuses(owner, repo, headSha),
+    listPrReviews(owner, repo, record.pr.number),
+  ]);
+  const readiness = decideReadiness({ checkRuns, statuses, reviews, ownContext: STATUS_CONTEXT });
+
+  const status = await getStatusInfo(record.issueKey);
+  const target = decideReadyMove(readiness.state, status?.name, statusNames());
+  console.log(`${record.issueKey} readiness: ${readiness.state} (${readiness.reason})${target ? ` → ${target}` : ''}`);
+  if (!target) return;
+
+  await moveTo(record.issueKey, target);
+  // Say why on the ticket, so whoever picks it up knows what to fix. Jira only: GitHub shows
+  // nothing beyond the neutral check.
+  if (target === config.blockedStatus()) await addComment(record.issueKey, `Ship-and-Tell: blocked. ${readiness.reason}.`);
 };
 
 /**

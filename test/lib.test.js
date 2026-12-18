@@ -9,6 +9,7 @@ import { parseDraft, parseRefinement, findIssueKey } from '../src/lib/draft-pars
 import { shouldTrackPush, shouldPropose, shouldStart, canRewrite, encodeBranch, buildPrRemoteLink } from '../src/lib/work-rules.js';
 import { buildRetroJql } from '../src/lib/retro-rules.js';
 import { withRetry } from '../src/lib/retry.js';
+import { decideReadiness, decideReadyMove } from '../src/lib/review-rules.js';
 
 const sign = (body, secret) => 'sha256=' + createHmac('sha256', secret).update(body).digest('hex');
 
@@ -169,4 +170,48 @@ test('PR remote link: stable id for updates, resolved once merged', () => {
   assert.equal(open.object.url, pr.url);
   assert.equal(open.object.status.resolved, false);
   assert.equal(merged.object.status.resolved, true);
+});
+
+test('readiness: CI and reviews decide Proposed vs Blocked', () => {
+  const own = 'review/approval';
+  const run = (name, status, conclusion = null) => ({ name, status, conclusion });
+  const review = (login, state) => ({ user: { login }, state });
+  const ready = (args) => decideReadiness({ ownContext: own, ...args }).state;
+
+  assert.equal(ready({}), 'ready'); // no CI at all
+  assert.equal(ready({ checkRuns: [run('test', 'completed', 'success'), run('lint', 'completed', 'skipped')] }), 'ready');
+  assert.equal(ready({ checkRuns: [run('test', 'in_progress')] }), 'waiting');
+  assert.deepEqual(decideReadiness({ ownContext: own, checkRuns: [run('test', 'completed', 'failure'), run('lint', 'queued')] }), {
+    state: 'blocked',
+    reason: 'CI failed: test',
+  });
+  // Our own gate status never counts as CI; other statuses do.
+  assert.equal(ready({ statuses: [{ context: own, state: 'pending' }] }), 'ready');
+  assert.equal(ready({ statuses: [{ context: 'ci/legacy', state: 'error' }] }), 'blocked');
+  assert.equal(ready({ statuses: [{ context: 'ci/legacy', state: 'pending' }] }), 'waiting');
+
+  // Only each reviewer's latest decision counts; comments are ignored.
+  assert.equal(ready({ reviews: [review('ann', 'CHANGES_REQUESTED'), review('ann', 'COMMENTED')] }), 'blocked');
+  assert.equal(ready({ reviews: [review('ann', 'CHANGES_REQUESTED'), review('ann', 'APPROVED')] }), 'ready');
+  assert.equal(ready({ reviews: [review('ann', 'CHANGES_REQUESTED'), review('ann', 'DISMISSED')] }), 'ready');
+  assert.deepEqual(decideReadiness({ ownContext: own, reviews: [review('ann', 'APPROVED'), review('bob', 'CHANGES_REQUESTED')] }), {
+    state: 'blocked',
+    reason: 'Changes requested by @bob',
+  });
+  // Requested changes block even while CI is still running.
+  assert.equal(ready({ checkRuns: [run('test', 'queued')], reviews: [review('bob', 'CHANGES_REQUESTED')] }), 'blocked');
+});
+
+test('readiness: only tickets in flight move; a PM decision is final', () => {
+  const names = { inProgress: 'In Progress', proposed: 'Proposed', blocked: 'Blocked', rejected: 'Rejected', accepted: ['Accepted'] };
+  assert.equal(decideReadyMove('ready', 'In Progress', names), 'Proposed');
+  assert.equal(decideReadyMove('ready', 'blocked', names), 'Proposed');
+  assert.equal(decideReadyMove('ready', 'Proposed', names), null);
+  assert.equal(decideReadyMove('blocked', 'Proposed', names), 'Blocked');
+  assert.equal(decideReadyMove('blocked', 'In Progress', names), 'Blocked');
+  assert.equal(decideReadyMove('blocked', 'Blocked', names), null);
+  assert.equal(decideReadyMove('waiting', 'In Progress', names), null);
+  assert.equal(decideReadyMove('blocked', 'Accepted', names), null);
+  assert.equal(decideReadyMove('ready', 'Rejected', names), null);
+  assert.equal(decideReadyMove('ready', 'To Do', names), null);
 });

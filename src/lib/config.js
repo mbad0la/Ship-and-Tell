@@ -24,6 +24,8 @@ export const config = {
   inProgressStatus: () => process.env.IN_PROGRESS_STATUS || 'In Progress',
   proposedStatus: () => process.env.PROPOSED_STATUS || 'Proposed',
   rejectedStatus: () => process.env.REJECTED_STATUS || 'Rejected',
+  // Failing CI or a "Request changes" review parks the ticket here until the PR is reviewable again.
+  blockedStatus: () => process.env.BLOCKED_STATUS || 'Blocked',
   // Statuses that let the PR merge. Anything else keeps the check pending.
   acceptedStatuses: () => list(process.env.ACCEPTED_STATUSES, 'Accepted'),
   issueType: () => process.env.ISSUE_TYPE || 'Task',
@@ -40,6 +42,7 @@ export const statusNames = () => ({
   inProgress: config.inProgressStatus(),
   proposed: config.proposedStatus(),
   rejected: config.rejectedStatus(),
+  blocked: config.blockedStatus(),
   accepted: config.acceptedStatuses(),
 });
 
