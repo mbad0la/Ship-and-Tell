@@ -49,3 +49,15 @@ export const setCommitStatus = (owner, repo, sha, state, description, targetUrl)
       ...(targetUrl ? { target_url: targetUrl } : {}),
     }),
   });
+
+/** Check runs (GitHub Actions and other apps) on a commit. Needs the token's Checks: read permission. */
+export const listCheckRuns = async (owner, repo, sha) =>
+  (await github(`/repos/${owner}/${repo}/commits/${sha}/check-runs?per_page=100`)).check_runs || [];
+
+/** Commit statuses on a commit (older CI integrations, and our own review/approval). */
+export const listStatuses = async (owner, repo, sha) =>
+  (await github(`/repos/${owner}/${repo}/commits/${sha}/status?per_page=100`)).statuses || [];
+
+/** Reviews on a PR, oldest first. */
+export const listPrReviews = (owner, repo, number) =>
+  github(`/repos/${owner}/${repo}/pulls/${number}/reviews?per_page=100`);

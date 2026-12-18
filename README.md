@@ -11,7 +11,8 @@ from it, has exactly one ticket:**
 | --- | --- |
 | First push to a new branch | Found or created, then moved to **In Progress** |
 | Later pushes | Refined so it describes everything on the branch |
-| PR raised (opened, or a draft marked ready) | Moved to **Proposed**; the PR's check waits for a PM |
+| PR raised (opened, or a draft marked ready) | Moved to **Proposed** once CI is green and no changes are requested; the PR's check waits for a PM |
+| CI fails, or a reviewer requests changes | Moved to **Blocked**, with the reason in a comment; back to Proposed once fixed |
 | PM accepts | The check turns green and the PR can merge. **Accepted is final.** |
 | PR merged | Stays Accepted; the AI usage from the commits is attached |
 
@@ -23,7 +24,11 @@ from it, has exactly one ticket:**
 2. **Later pushes** refresh the same ticket. Tickets Ship-and-Tell created are rewritten while In Progress or Proposed;
    once a PM has accepted one, its fields are left alone and a comment describes how the scope changed. Rejected
    tickets, and tickets that existed before the branch, are never rewritten.
-3. **PR raised.** The ticket moves to Proposed, and the `review/approval` commit status stays `pending`.
+3. **PR raised.** The ticket moves to Proposed only when the PR is ready for a PM: every CI check on the head commit
+   has passed and no reviewer's latest review is *Request changes*. A failing check or requested changes move it to
+   **Blocked** (with the reason in a ticket comment); once CI is green and the changes are approved or dismissed, it
+   moves back to Proposed. Repos without CI go straight to Proposed. The `review/approval` status stays `pending`
+   throughout: our own check never counts as CI.
 4. **A PM accepts or rejects** by moving the ticket on the board. The check updates automatically: green only for
    **Accepted**, red for Rejected, pending for anything else, so a misconfigured workflow blocks rather
    than lets work through.
@@ -40,7 +45,8 @@ create two tickets.
 
 | Piece | Where |
 | --- | --- |
-| GitHub `push` and `pull_request` webhooks → web trigger (HMAC-verified) | `src/handlers/webhook.js`, `src/lib/work-rules.js` |
+| GitHub `push`, `pull_request`, `pull_request_review`, `check_suite` and `status` webhooks → web trigger (HMAC-verified) | `src/handlers/webhook.js`, `src/lib/work-rules.js` |
+| Ready for review? CI + reviews → Proposed or Blocked | `src/handlers/work.js`, `src/lib/review-rules.js` |
 | Branch work: start, refine and propose the ticket (queue consumer, 900s timeout) | `src/handlers/work.js`, `src/lib/drafter.js` |
 | Merge gate: ticket status → GitHub commit status | `src/lib/gate.js`, `src/handlers/issueUpdated.js` |
 | On merge: usage from commit trailers (and a comment if merged unaccepted) | `src/handlers/finalise.js`, `src/lib/trailers.js` |
@@ -55,12 +61,14 @@ create two tickets.
 ### 1. Jira project
 
 - Create a company-managed project (for example key `SHIP`) whose workflow has the statuses **In Progress**,
-  **Proposed**, **Accepted** and **Rejected**: In Progress → Proposed → Accepted / Rejected. Accepted is final.
-- New tickets should be created in **In Progress** (or have a transition to it). The app moves *In Progress → Proposed*.
+  **Proposed**, **Blocked**, **Accepted** and **Rejected**: In Progress → Proposed → Accepted / Rejected, plus
+  In Progress → Blocked, Proposed → Blocked and Blocked → Proposed. Accepted is final.
+- New tickets should be created in **In Progress** (or have a transition to it). The app moves tickets between
+  *In Progress*, *Proposed* and *Blocked*; only a PM moves them to Accepted or Rejected.
 - Restrict *Proposed → Accepted* and *Proposed → Rejected* to a PM project role (rule: "User is in project role").
   This is the authorisation step; the app doesn't need its own. Remove any global "any status → Accepted/Rejected"
   transitions, or the restriction can be bypassed.
-- Board columns: **In Progress | Proposed | Accepted | Rejected**.
+- Board columns: **In Progress | Blocked | Proposed | Accepted | Rejected**.
 
 ### 2. Deploy and configure the app
 
@@ -81,7 +89,7 @@ forge deploy -e development             # variables take effect on the next depl
 forge webtrigger                        # copy the github-webhook URL
 ```
 
-Optional variables: `IN_PROGRESS_STATUS`, `PROPOSED_STATUS`, `REJECTED_STATUS`, `ACCEPTED_STATUSES`,
+Optional variables: `IN_PROGRESS_STATUS`, `PROPOSED_STATUS`, `BLOCKED_STATUS`, `REJECTED_STATUS`, `ACCEPTED_STATUSES`,
 `IGNORED_BRANCH_PREFIXES`, `ISSUE_TYPE`, `LLM_MODEL`
 (defaults are in `src/lib/config.js`).
 
@@ -100,9 +108,10 @@ Create a **fine-grained personal access token** (Settings → Developer settings
 
   | Permission | Access | Used for |
   | --- | --- | --- |
-  | Commit statuses | Read and write | `POST /repos/{owner}/{repo}/statuses/{sha}`, the merge gate |
+  | Checks | Read | `GET /repos/{owner}/{repo}/commits/{sha}/check-runs`, CI results |
+  | Commit statuses | Read and write | `POST /repos/{owner}/{repo}/statuses/{sha}`, the merge gate; reading other CI statuses |
   | Contents | Read | `GET /repos/{owner}/{repo}/compare/{basehead}`, a branch's commits and diff |
-  | Pull requests | Read | `GET /repos/{owner}/{repo}/pulls/{number}/commits`, usage on merge |
+  | Pull requests | Read | `GET /repos/{owner}/{repo}/pulls/{number}/commits` and `/reviews`, usage on merge and requested changes |
 
   GitHub adds *Metadata: read* itself; nothing else is needed. Webhooks don't use the token.
 - **Expiration:** the default is 30 days. Pick a date past the end of judging (3 February 2027) so the demo keeps working.
@@ -111,7 +120,7 @@ Create a **fine-grained personal access token** (Settings → Developer settings
 ### 3. GitHub repository
 
 - **Settings → Webhooks:** payload URL = the web trigger URL, content type `application/json`, secret = `GITHUB_WEBHOOK_SECRET`,
-  events: *Pushes* and *Pull requests*.
+  events: *Pushes*, *Pull requests*, *Pull request reviews*, *Check suites* and *Statuses*.
 - **Settings → Branches:** protect `main`, require the status check `review/approval`.
 
 > **Private repositories:** everything works on a private repo (webhooks, drafting, refinement, and the commit status on the PR),
