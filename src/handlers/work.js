@@ -52,9 +52,10 @@ export const processBranchWork = async (event) => {
     console.log(`${key} has no commits ahead of ${baseBranch}; nothing to draft or refine`);
   }
 
-  if (kind === 'pr-raised' && record.issueKey) await propose(record);
-
+  // Save before proposing: the readiness check calls GitHub and can fail, and the branch's PR link
+  // must survive that, or a PM accepting or rejecting the ticket would never reach the PR.
   await saveWork(key, record);
+  if (kind === 'pr-raised' && record.issueKey) await propose(record);
   await refreshGate(record);
 };
 
