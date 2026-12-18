@@ -51,6 +51,8 @@ export const githubWebhook = async (request) => {
       branch: decision.branch,
       baseBranch: event.repository.default_branch,
       headSha: event.after,
+      // The GitHub account that pushed; shown on the ticket because its reporter is the app.
+      pushedBy: event.sender?.login,
     });
     return { outputKey: 'accepted' };
   }
@@ -72,6 +74,8 @@ export const githubWebhook = async (request) => {
         branch: pr.head.ref,
         baseBranch: pr.base.ref,
         headSha: pr.head.sha,
+        // A PR can be the first event we see for a branch; credit its author until pushes arrive.
+        pushedBy: pr.user?.login,
         pr: { number: pr.number, url: pr.html_url, title: pr.title, body: (pr.body || '').slice(0, 2000) },
       });
       return { outputKey: 'accepted' };

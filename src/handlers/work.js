@@ -4,7 +4,7 @@ import {
 } from '../lib/jira';
 import { draftTicket, refineTicket } from '../lib/drafter';
 import { findIssueKey } from '../lib/draft-parse';
-import { shouldPropose, shouldStart, canRewrite, buildPrRemoteLink } from '../lib/work-rules';
+import { shouldPropose, shouldStart, canRewrite, buildPrRemoteLink, addPusher, buildSourceFooter } from '../lib/work-rules';
 import { refreshGate } from '../lib/gate';
 import { config, statusNames } from '../lib/config';
 import { workKey, getWork, saveWork } from '../lib/store';
@@ -20,10 +20,13 @@ import { workKey, getWork, saveWork } from '../lib/store';
  * Events for one branch are processed one at a time (see the concurrency key in webhook.js).
  */
 export const processBranchWork = async (event) => {
-  const { kind, owner, repo, branch, baseBranch, headSha, pr } = event.body;
+  const { kind, owner, repo, branch, baseBranch, headSha, pr, pushedBy } = event.body;
   const key = workKey(owner, repo, branch);
   const record = { owner, repo, branch, pr: null, ...(await getWork(key)), baseBranch, headSha };
   if (pr) record.pr = { number: pr.number, url: pr.url, title: pr.title };
+  const pushersBefore = record.pushers?.length || 0;
+  record.pushers = addPusher(record.pushers, pushedBy);
+  const newPusher = record.pushers.length > pushersBefore;
 
   // With a PR open, show "pending" on the new head commit straight away so nobody merges mid-update.
   if (record.pr && !record.mergedAt) {
@@ -39,7 +42,7 @@ export const processBranchWork = async (event) => {
     if (!record.issueKey) {
       await start(key, record, { work, commits, files });
     } else if (kind === 'push') {
-      await refine(record, { work, commits, files });
+      await refine(record, { work, commits, files, newPusher });
     }
   } else {
     console.log(`${key} has no commits ahead of ${baseBranch}; nothing to draft or refine`);
@@ -108,7 +111,7 @@ const start = async (key, record, { work, commits, files }) => {
  * - Rejected, or a ticket that existed before the branch     → never rewritten
  * The receipt is updated in every case.
  */
-const refine = async (record, { work, commits, files }) => {
+const refine = async (record, { work, commits, files, newPusher }) => {
   const names = statusNames();
   const status = await getStatusInfo(record.issueKey);
 
@@ -120,17 +123,22 @@ const refine = async (record, { work, commits, files }) => {
   });
   record.drafterUsage = addUsage(record.drafterUsage, usage);
 
-  const changed =
+  const textChanged =
     (refined.summary && refined.summary !== record.issue.summary) ||
     (refined.description && refined.description !== record.issue.description);
   const rejected = status?.name?.toLowerCase() === names.rejected.toLowerCase();
 
-  if (changed && record.issue.createdByApp && !rejected) {
+  // A new pusher alone is worth a rewrite (the footer lists everyone who pushed), but not a
+  // "scope changed" comment on an accepted ticket: the scope didn't change.
+  if ((textChanged || newPusher) && record.issue.createdByApp && !rejected) {
     if (canRewrite({ createdByApp: true, status: status?.name, statusCategoryKey: status?.categoryKey }, names)) {
-      await updateIssueText(record.issueKey, { summary: refined.summary, description: withSource(refined.description, record) });
+      await updateIssueText(record.issueKey, {
+        summary: refined.summary,
+        description: withSource(refined.description || record.issue.description, record),
+      });
       record.issue.summary = refined.summary || record.issue.summary;
       record.issue.description = refined.description || record.issue.description;
-    } else {
+    } else if (textChanged) {
       // Accepted already: tell the PM what changed instead of silently rewriting what they approved.
       await addComment(record.issueKey, `Ship-and-Tell: scope changed after new commits (up to ${record.headSha.slice(0, 7)}).\n${refined.description || refined.summary}`);
       // TODO: decide with the team whether a big scope change should send the ticket back to Proposed.
@@ -179,9 +187,8 @@ const moveTo = async (issueKey, statusName) => {
   if (!moved) console.warn(`No transition to "${statusName}" available for ${issueKey}; check the project workflow`);
 };
 
-/** Append where the work lives: the PR once there is one, otherwise the branch. */
-const withSource = (description = '', record) =>
-  `${description}\n\n${record.pr ? `From PR: ${record.pr.url}` : `From branch: https://github.com/${record.owner}/${record.repo}/tree/${record.branch}`}`;
+/** Append where the work lives and who pushed it (see buildSourceFooter). */
+const withSource = (description = '', record) => `${description}\n\n${buildSourceFooter(record)}`;
 
 /** "feature/fix-login_redirect" → "fix login redirect", used if the model gives no summary. */
 const humanise = (branch) => branch.split('/').pop().replace(/[-_]+/g, ' ').trim() || branch;
