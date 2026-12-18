@@ -1,0 +1,47 @@
+# Checks every PR into main must pass. Ship-and-Tell itself reads these results: a failing check
+# moves the PR's ticket to Blocked, and the ticket only reaches a PM once they pass.
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24 # same as the Forge runtime in manifest.yml
+          cache: npm
+      - run: npm ci
+      - run: npm test
+
+  rebased:
+    name: rebased on main
+    runs-on: ubuntu-latest
+    steps:
+      # The PR's own head, not GitHub's test merge, so its real history is checked.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+      - name: Branch contains the latest main and has no merge commits
+        env:
+          BASE: ${{ github.event.pull_request.base.ref }}
+        run: |
+          # Fetch the base now rather than trusting the event, so a re-run sees the current tip.
+          git fetch --quiet origin "$BASE"
+          if ! git merge-base --is-ancestor "origin/$BASE" HEAD; then
+            echo "::error::This branch is behind $BASE. Rebase it onto the latest $BASE and push again."
+            exit 1
+          fi
+          if [ -n "$(git rev-list --merges "origin/$BASE..HEAD")" ]; then
+            echo "::error::This branch contains merge commits. Rebase onto $BASE instead of merging it in."
+            exit 1
+          fi
+          echo "Up to date with $BASE, linear history."
