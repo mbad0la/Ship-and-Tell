@@ -1,13 +1,14 @@
-import { compareBranch, setCommitStatus, listWorkflowRuns, listStatuses, listPrReviews } from '../lib/github';
+import { compareBranch, setCommitStatus } from '../lib/github';
 import {
   createIssue, findCandidateIssues, getIssueSummary, getStatusInfo, updateIssueText, addComment, transitionTo, updateReceipt, upsertRemoteLink,
 } from '../lib/jira';
 import { draftTicket, refineTicket } from '../lib/drafter';
 import { findIssueKey } from '../lib/draft-parse';
 import { shouldStart, canRewrite, buildPrRemoteLink, addPusher, buildSourceFooter } from '../lib/work-rules';
-import { decideReadiness, decideReadyMove, latestPerWorkflow } from '../lib/review-rules';
+import { decideReadyMove, isAccepted } from '../lib/review-rules';
+import { checkReadiness, mergeAccepted } from '../lib/readiness';
 import { refreshGate } from '../lib/gate';
-import { config, statusNames, STATUS_CONTEXT } from '../lib/config';
+import { config, statusNames } from '../lib/config';
 import { workKey, getWork, saveWork } from '../lib/store';
 
 /**
@@ -182,17 +183,24 @@ const reEvaluate = async (key, headSha) => {
   await evaluateReadiness(record);
 };
 
-/** Read CI and reviews for the PR's head commit and move the ticket to Proposed or Blocked. */
+/**
+ * Read CI and reviews for the PR's head commit and move the ticket to Proposed or Blocked.
+ * An already accepted ticket whose PR wasn't merged yet (e.g. CI was still running when the PM
+ * accepted) is merged here once it's ready.
+ */
 const evaluateReadiness = async (record) => {
-  const { owner, repo, headSha } = record;
-  const [workflowRuns, statuses, reviews] = await Promise.all([
-    listWorkflowRuns(owner, repo, headSha),
-    listStatuses(owner, repo, headSha),
-    listPrReviews(owner, repo, record.pr.number),
-  ]);
-  const readiness = decideReadiness({ checkRuns: latestPerWorkflow(workflowRuns), statuses, reviews, ownContext: STATUS_CONTEXT });
+  const readiness = await checkReadiness(record);
 
   const status = await getStatusInfo(record.issueKey);
+  if (isAccepted(status?.name, statusNames())) {
+    // Only the commit the PM accepted is merged (see issueUpdated.js); anything else on an
+    // accepted ticket waits for a person.
+    if (readiness.state !== 'ready' || record.acceptedSha !== record.headSha) return;
+    const result = await mergeAccepted(record, readiness);
+    console.log(`${record.issueKey} accepted and ready: ${result.merged ? 'merged' : `not merged (${result.reason})`}`);
+    return;
+  }
+
   const target = decideReadyMove(readiness.state, status?.name, statusNames());
   console.log(`${record.issueKey} readiness: ${readiness.state} (${readiness.reason})${target ? ` → ${target}` : ''}`);
   if (!target) return;
