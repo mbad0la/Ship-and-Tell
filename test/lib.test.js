@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { verifyGithubSignature, getHeader } from '../src/lib/signature.js';
 import { parseTrailers, summariseUsage } from '../src/lib/trailers.js';
-import { decideGate } from '../src/lib/gate-rules.js';
+import { decideGate, shouldCloseOnReject, REJECTED_PR_COMMENT } from '../src/lib/gate-rules.js';
 import { parseDraft, parseRefinement, findIssueKey } from '../src/lib/draft-parse.js';
 import { shouldTrackPush, shouldPropose, shouldStart, canRewrite, encodeBranch, buildPrRemoteLink, addPusher, buildSourceFooter } from '../src/lib/work-rules.js';
 import { buildRetroJql } from '../src/lib/retro-rules.js';
@@ -226,4 +226,16 @@ test('source footer: where the work lives and who pushed it', () => {
   const branch = { owner: 'o', repo: 'r', branch: 'feat/x', pr: null };
   assert.equal(buildSourceFooter({ ...branch, pushers }), 'From branch: https://github.com/o/r/tree/feat/x\nPushed by @alice, @bob');
   assert.equal(buildSourceFooter({ ...branch, pr: { url: 'https://github.com/o/r/pull/7' } }), 'From PR: https://github.com/o/r/pull/7');
+});
+
+test('reject: close an open PR once, with a neutral comment', () => {
+  const failure = { state: 'failure' };
+  const open = { pr: { number: 3 } };
+  assert.equal(shouldCloseOnReject(failure, open), true);
+  assert.equal(shouldCloseOnReject({ state: 'pending' }, open), false);
+  assert.equal(shouldCloseOnReject(null, open), false); // no PR to gate
+  assert.equal(shouldCloseOnReject(failure, { pr: null }), false);
+  assert.equal(shouldCloseOnReject(failure, { ...open, mergedAt: '2026-12-18' }), false);
+  assert.equal(shouldCloseOnReject(failure, { ...open, closedOnRejectAt: '2026-12-18' }), false); // only once
+  assert.doesNotMatch(REJECTED_PR_COMMENT, /SHIP|jira|PM|ticket/i); // public on GitHub
 });

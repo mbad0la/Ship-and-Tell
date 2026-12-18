@@ -14,6 +14,7 @@ from it, has exactly one ticket:**
 | PR raised (opened, or a draft marked ready) | Moved to **Proposed** once CI is green and no changes are requested; the PR's check waits for a PM |
 | CI fails, or a reviewer requests changes | Moved to **Blocked**, with the reason in a comment; back to Proposed once fixed |
 | PM accepts | The check turns green and the PR can merge. **Accepted is final.** |
+| PM rejects | The check turns red and the PR is closed with a neutral comment (the branch is kept, so it can be reopened) |
 | PR merged | Stays Accepted; the AI usage from the commits is attached |
 
 1. **First push.** If the branch name contains a project key (e.g. `SHIP-12-fix-login`), that ticket is linked.
@@ -31,7 +32,7 @@ from it, has exactly one ticket:**
    throughout: our own check never counts as CI.
 4. **A PM accepts or rejects** by moving the ticket on the board. The check updates automatically: green only for
    **Accepted**, red for Rejected, pending for anything else, so a misconfigured workflow blocks rather
-   than lets work through.
+   than lets work through. A rejected ticket also closes its PR, once, with a neutral comment.
 5. **On merge**, the AI usage from the PR's commit trailers (model, tokens, cost, turns) is attached to the ticket.
    Accepted is the final status, so the ticket doesn't move. If a PR is merged before its ticket was accepted
    (possible where the check isn't enforced), the app comments on the ticket.
@@ -97,7 +98,8 @@ Optional variables: `IN_PROGRESS_STATUS`, `PROPOSED_STATUS`, `BLOCKED_STATUS`, `
 
 On public repositories anyone can see a PR's checks, so the check is deliberately generic: it's called
 `review/approval` and only says *Preparing review*, *Updating review…*, *Waiting for approval*, *Approved* or
-*Not approved*. Ticket keys, Jira and the approval workflow only appear in Jira.
+*Not approved*. A rejected PR's closing comment is just as neutral: *Closed: not approved in review.* Ticket keys,
+Jira and the approval workflow only appear in Jira.
 
 ### GitHub token
 
@@ -111,7 +113,7 @@ Create a **fine-grained personal access token** (Settings → Developer settings
   | Checks | Read | `GET /repos/{owner}/{repo}/commits/{sha}/check-runs`, CI results |
   | Commit statuses | Read and write | `POST /repos/{owner}/{repo}/statuses/{sha}`, the merge gate; reading other CI statuses |
   | Contents | Read | `GET /repos/{owner}/{repo}/compare/{basehead}`, a branch's commits and diff |
-  | Pull requests | Read | `GET /repos/{owner}/{repo}/pulls/{number}/commits` and `/reviews`, usage on merge and requested changes |
+  | Pull requests | Read and write | `GET /repos/{owner}/{repo}/pulls/{number}/commits` and `/reviews`, usage on merge and requested changes; close a rejected PR and comment on it |
 
   GitHub adds *Metadata: read* itself; nothing else is needed. Webhooks don't use the token.
 - **Expiration:** the default is 30 days. Pick a date past the end of judging (3 February 2027) so the demo keeps working.
