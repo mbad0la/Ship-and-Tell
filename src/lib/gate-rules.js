@@ -36,3 +36,19 @@ export const decideGate = (issueKey, status, { proposed, rejected, accepted }) =
   // Proposed, In Progress, or anything unexpected: not approved yet.
   return { state: 'pending', description: 'Waiting for approval.' };
 };
+
+/**
+ * Comment left on a PR that is closed because its ticket was rejected. Public on GitHub, so it
+ * stays as neutral as the status descriptions above.
+ */
+export const REJECTED_PR_COMMENT = 'Closed: not approved in review. The branch is kept, so this PR can be reopened.';
+
+/**
+ * Close the PR when its ticket has just been rejected: only an open, unmerged PR, and only once,
+ * so a later edit to the rejected ticket (or an author reopening the PR) doesn't close it again.
+ *
+ * @param {{ state: string } | null} decision The gate decision just pushed to the PR.
+ * @param {{ pr?: object | null, mergedAt?: string, closedOnRejectAt?: string }} record The branch's work record.
+ */
+export const shouldCloseOnReject = (decision, record) =>
+  decision?.state === 'failure' && Boolean(record.pr) && !record.mergedAt && !record.closedOnRejectAt;

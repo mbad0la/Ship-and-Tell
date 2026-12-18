@@ -61,3 +61,11 @@ export const listStatuses = async (owner, repo, sha) =>
 /** Reviews on a PR, oldest first. */
 export const listPrReviews = (owner, repo, number) =>
   github(`/repos/${owner}/${repo}/pulls/${number}/reviews?per_page=100`);
+
+/** Comment on a PR. PRs share issue numbers, so this uses the issue comments endpoint. */
+export const commentOnPr = (owner, repo, number, body) =>
+  github(`/repos/${owner}/${repo}/issues/${number}/comments`, { method: 'POST', body: JSON.stringify({ body }) });
+
+/** Close a PR without merging it. Its branch is left in place. */
+export const closePr = (owner, repo, number) =>
+  github(`/repos/${owner}/${repo}/pulls/${number}`, { method: 'PATCH', body: JSON.stringify({ state: 'closed' }) });
