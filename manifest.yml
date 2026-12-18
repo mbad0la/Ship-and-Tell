@@ -136,6 +136,13 @@ permissions:
     - read:space:confluence
     - read:page:confluence
     - write:comment:confluence
+    # Teamwork Graph (read-only, granted by an org admin). Spike: see src/handlers/kg-probe.js.
+    - read:graph:project:jira
+    - read:graph:issue:jira
+    - read:graph:team:atlassian
+    - read:graph:user:atlassian
+    - read:graph:pull-request:external
+    - read:graph:repository:external
   external:
     fetch:
       backend:

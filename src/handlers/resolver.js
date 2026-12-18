@@ -1,6 +1,7 @@
 import Resolver from '@forge/resolver';
 import api, { route } from '@forge/api';
 import { RECEIPT_PROPERTY } from '../lib/config';
+import { kgProbe } from './kg-probe';
 
 const resolver = new Resolver();
 
@@ -19,5 +20,8 @@ resolver.define('getReceipt', async ({ context }) => {
   if (!response.ok) throw new Error(`Could not load receipt (${response.status})`);
   return (await response.json()).value;
 });
+
+// Spike: raw Teamwork Graph results for this issue's space and viewer (see kg-probe.js).
+resolver.define('kgProbe', kgProbe);
 
 export const handler = resolver.getDefinitions();

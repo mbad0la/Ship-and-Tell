@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import ForgeReconciler, { Text, Strong, Link, Lozenge, Inline, Stack, Heading, Spinner, SectionMessage } from '@forge/react';
+import ForgeReconciler, { Text, Strong, Link, Lozenge, Inline, Stack, Heading, Spinner, SectionMessage, Button, CodeBlock } from '@forge/react';
 import { invoke } from '@forge/bridge';
 
 /**
@@ -20,6 +20,25 @@ const Usage = ({ usage }) => {
         {usage.turns > 0 && <Text><Strong>Agent turns:</Strong> {usage.turns}</Text>}
       </Inline>
       <Text>Models: {usage.models.join(', ') || 'unknown'}</Text>
+    </Stack>
+  );
+};
+
+/** Spike: show what the Teamwork Graph returns for this issue (see kg-probe.js). */
+const KgProbe = () => {
+  const [result, setResult] = useState(null);
+  const [running, setRunning] = useState(false);
+  const run = () => {
+    setRunning(true);
+    invoke('kgProbe')
+      .then((r) => setResult(JSON.stringify(r, null, 2)))
+      .catch((e) => setResult(`Error: ${e.message}`))
+      .finally(() => setRunning(false));
+  };
+  return (
+    <Stack space="space.100">
+      <Button onClick={run} isDisabled={running}>{running ? 'Probing…' : 'Probe knowledge graph'}</Button>
+      {result && <CodeBlock language="json" text={result} />}
     </Stack>
   );
 };
@@ -82,6 +101,9 @@ const App = () => {
 
 ForgeReconciler.render(
   <React.StrictMode>
-    <App />
+    <Stack space="space.300">
+      <App />
+      <KgProbe />
+    </Stack>
   </React.StrictMode>
 );
