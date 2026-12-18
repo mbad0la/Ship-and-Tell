@@ -6,7 +6,7 @@ import { verifyGithubSignature, getHeader } from '../src/lib/signature.js';
 import { parseTrailers, summariseUsage } from '../src/lib/trailers.js';
 import { decideGate } from '../src/lib/gate-rules.js';
 import { parseDraft, parseRefinement, findIssueKey } from '../src/lib/draft-parse.js';
-import { shouldTrackPush, shouldPropose, shouldStart, canRewrite, encodeBranch, buildPrRemoteLink } from '../src/lib/work-rules.js';
+import { shouldTrackPush, shouldPropose, shouldStart, canRewrite, encodeBranch, buildPrRemoteLink, addPusher, buildSourceFooter } from '../src/lib/work-rules.js';
 import { buildRetroJql } from '../src/lib/retro-rules.js';
 import { withRetry } from '../src/lib/retry.js';
 
@@ -169,4 +169,16 @@ test('PR remote link: stable id for updates, resolved once merged', () => {
   assert.equal(open.object.url, pr.url);
   assert.equal(open.object.status.resolved, false);
   assert.equal(merged.object.status.resolved, true);
+});
+
+test('source footer: where the work lives and who pushed it', () => {
+  let pushers = addPusher(undefined, 'alice');
+  pushers = addPusher(pushers, 'bob');
+  pushers = addPusher(pushers, 'alice');
+  pushers = addPusher(pushers, undefined);
+  assert.deepEqual(pushers, ['alice', 'bob']);
+
+  const branch = { owner: 'o', repo: 'r', branch: 'feat/x', pr: null };
+  assert.equal(buildSourceFooter({ ...branch, pushers }), 'From branch: https://github.com/o/r/tree/feat/x\nPushed by @alice, @bob');
+  assert.equal(buildSourceFooter({ ...branch, pr: { url: 'https://github.com/o/r/pull/7' } }), 'From PR: https://github.com/o/r/pull/7');
 });
