@@ -75,3 +75,17 @@ export const buildPrRemoteLink = ({ owner, repo, number, url, title }, merged = 
     status: { resolved: merged, icon: { url16x16: 'https://github.com/favicon.ico', title: merged ? 'Merged' : 'Open' } },
   },
 });
+
+/** Add a GitHub login to the people who pushed to a branch: once each, in the order they appeared. */
+export const addPusher = (pushers = [], login) => (login && !pushers.includes(login) ? [...pushers, login] : pushers);
+
+/**
+ * Footer for descriptions Ship-and-Tell writes: where the work lives (the PR once there is one,
+ * otherwise the branch) and who pushed it. Ticket reporters are the app, so this is how a reader
+ * finds the people behind the work. GitHub logins only: no lookup of Jira accounts.
+ */
+export const buildSourceFooter = ({ owner, repo, branch, pr, pushers = [] }) =>
+  [
+    pr ? `From PR: ${pr.url}` : `From branch: https://github.com/${owner}/${repo}/tree/${branch}`,
+    ...(pushers.length > 0 ? [`Pushed by ${pushers.map((login) => `@${login}`).join(', ')}`] : []),
+  ].join('\n');
