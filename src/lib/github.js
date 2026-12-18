@@ -3,13 +3,16 @@ import { config, STATUS_CONTEXT } from './config';
 
 const API = 'https://api.github.com';
 
-/** Call the GitHub REST API with the app's token. Egress to api.github.com is declared in the manifest. */
-const github = async (path, options = {}) => {
+/**
+ * Call the GitHub REST API with the token for the repository's owner.
+ * Egress to api.github.com is declared in the manifest.
+ */
+const github = async (owner, path, options = {}) => {
   const response = await fetch(`${API}${path}`, {
     ...options,
     headers: {
       Accept: 'application/vnd.github+json',
-      Authorization: `Bearer ${config.githubToken()}`,
+      Authorization: `Bearer ${config.githubToken(owner)}`,
       'X-GitHub-Api-Version': '2022-11-28',
       ...(options.body ? { 'Content-Type': 'application/json' } : {}),
       ...options.headers,
@@ -27,11 +30,11 @@ const github = async (path, options = {}) => {
  * Used for branches with or without a PR, so ticket drafting works the same either way.
  */
 export const compareBranch = (owner, repo, base, head) =>
-  github(`/repos/${owner}/${repo}/compare/${encodeURIComponent(base)}...${encodeURIComponent(head)}`);
+  github(owner, `/repos/${owner}/${repo}/compare/${encodeURIComponent(base)}...${encodeURIComponent(head)}`);
 
 /** Commits on a PR (GitHub returns up to 250). */
 export const listPrCommits = (owner, repo, number) =>
-  github(`/repos/${owner}/${repo}/pulls/${number}/commits?per_page=100`);
+  github(owner, `/repos/${owner}/${repo}/pulls/${number}/commits?per_page=100`);
 
 /**
  * Set the commit status that branch protection requires before merging.
@@ -40,7 +43,7 @@ export const listPrCommits = (owner, repo, number) =>
  * @param {string} [targetUrl]  Link shown next to the status, e.g. the Jira board.
  */
 export const setCommitStatus = (owner, repo, sha, state, description, targetUrl) =>
-  github(`/repos/${owner}/${repo}/statuses/${sha}`, {
+  github(owner, `/repos/${owner}/${repo}/statuses/${sha}`, {
     method: 'POST',
     body: JSON.stringify({
       state,

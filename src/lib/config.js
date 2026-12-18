@@ -6,6 +6,13 @@
  *   forge variables set -e development --encrypt GITHUB_TOKEN
  *   forge variables set -e development --encrypt GITHUB_WEBHOOK_SECRET
  *   forge variables set -e development JIRA_PROJECT_KEY SHIP
+ *
+ * Repositories owned by different GitHub accounts can use their own token and webhook secret
+ * (a fine-grained token only reaches one owner's repositories). Suffix the variable with the
+ * owner's login in upper case, with anything other than letters and digits replaced by "_":
+ *   forge variables set -e development --encrypt GITHUB_TOKEN_PRAKHARCODE
+ *   forge variables set -e development --encrypt GITHUB_WEBHOOK_SECRET_PRAKHARCODE
+ * Owners without their own variables use GITHUB_TOKEN and GITHUB_WEBHOOK_SECRET.
  */
 const list = (value, fallback) =>
   (value || fallback)
@@ -13,9 +20,15 @@ const list = (value, fallback) =>
     .map((item) => item.trim())
     .filter(Boolean);
 
+/** Name of an owner-specific variable, e.g. ("GITHUB_TOKEN", "my-org") → "GITHUB_TOKEN_MY_ORG". */
+export const ownerVariable = (name, owner) => `${name}_${owner.toUpperCase().replace(/[^A-Z0-9]/g, '_')}`;
+
+/** The owner's own value for a credential if one is set, otherwise the shared one. */
+const forOwner = (name, owner) => (owner && process.env[ownerVariable(name, owner)]) || process.env[name];
+
 export const config = {
-  githubToken: () => process.env.GITHUB_TOKEN,
-  webhookSecret: () => process.env.GITHUB_WEBHOOK_SECRET,
+  githubToken: (owner) => forOwner('GITHUB_TOKEN', owner),
+  webhookSecret: (owner) => forOwner('GITHUB_WEBHOOK_SECRET', owner),
   projectKey: () => process.env.JIRA_PROJECT_KEY,
 
   // Workflow status names: In Progress → Proposed → Accepted / Rejected. A branch's ticket is

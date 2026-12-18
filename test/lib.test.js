@@ -9,6 +9,7 @@ import { parseDraft, parseRefinement, findIssueKey } from '../src/lib/draft-pars
 import { shouldTrackPush, shouldPropose, shouldStart, canRewrite, encodeBranch, buildPrRemoteLink } from '../src/lib/work-rules.js';
 import { buildRetroJql } from '../src/lib/retro-rules.js';
 import { withRetry } from '../src/lib/retry.js';
+import { config, ownerVariable } from '../src/lib/config.js';
 
 const sign = (body, secret) => 'sha256=' + createHmac('sha256', secret).update(body).digest('hex');
 
@@ -169,4 +170,25 @@ test('PR remote link: stable id for updates, resolved once merged', () => {
   assert.equal(open.object.url, pr.url);
   assert.equal(open.object.status.resolved, false);
   assert.equal(merged.object.status.resolved, true);
+});
+
+test('credentials: owner-specific token and secret win, other owners use the shared ones', () => {
+  assert.equal(ownerVariable('GITHUB_TOKEN', 'my-Org'), 'GITHUB_TOKEN_MY_ORG');
+
+  const saved = { ...process.env };
+  try {
+    Object.assign(process.env, {
+      GITHUB_TOKEN: 'shared-token',
+      GITHUB_WEBHOOK_SECRET: 'shared-secret',
+      GITHUB_TOKEN_PRAKHARCODE: 'own-token',
+      GITHUB_WEBHOOK_SECRET_PRAKHARCODE: 'own-secret',
+    });
+    assert.equal(config.githubToken('prakharcode'), 'own-token');
+    assert.equal(config.webhookSecret('PrakharCode'), 'own-secret');
+    assert.equal(config.githubToken('mbad0la'), 'shared-token');
+    assert.equal(config.webhookSecret('mbad0la'), 'shared-secret');
+    assert.equal(config.webhookSecret(undefined), 'shared-secret');
+  } finally {
+    process.env = saved;
+  }
 });

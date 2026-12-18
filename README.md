@@ -81,6 +81,15 @@ forge deploy -e development             # variables take effect on the next depl
 forge webtrigger                        # copy the github-webhook URL
 ```
 
+Repositories owned by another GitHub account can use their own token and webhook secret, since a fine-grained
+token only reaches one owner's repositories. Suffix the variable with the owner's login in upper case (anything
+other than letters and digits becomes `_`). Owners without their own variables use the shared ones:
+
+```sh
+forge variables set -e development --encrypt GITHUB_TOKEN_PRAKHARCODE
+forge variables set -e development --encrypt GITHUB_WEBHOOK_SECRET_PRAKHARCODE
+```
+
 Optional variables: `IN_PROGRESS_STATUS`, `PROPOSED_STATUS`, `REJECTED_STATUS`, `ACCEPTED_STATUSES`,
 `IGNORED_BRANCH_PREFIXES`, `ISSUE_TYPE`, `LLM_MODEL`
 (defaults are in `src/lib/config.js`).

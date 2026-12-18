@@ -19,16 +19,26 @@ const RAISED_ACTIONS = ['opened', 'reopened', 'ready_for_review'];
  * hands work to a queue. Responses map to the static `outputs` declared in the manifest.
  */
 export const githubWebhook = async (request) => {
+  // The owner is read from the (still unverified) body only to choose which secret to check
+  // against. A forged owner gains nothing: the signature must still match that owner's secret,
+  // and nothing else in the body is used until it does.
+  let event;
+  try {
+    event = JSON.parse(request.body);
+  } catch {
+    console.warn('Rejected webhook with a body that is not JSON');
+    return { outputKey: 'unauthorized' };
+  }
+  const owner = event.repository?.owner?.login || event.repository?.owner?.name;
+  const repo = event.repository?.name;
+
   const signature = getHeader(request.headers, 'x-hub-signature-256');
-  if (!verifyGithubSignature(request.body, signature, config.webhookSecret())) {
+  if (!verifyGithubSignature(request.body, signature, config.webhookSecret(owner))) {
     console.warn('Rejected webhook with missing or invalid signature');
     return { outputKey: 'unauthorized' };
   }
 
   const eventName = getHeader(request.headers, 'x-github-event');
-  const event = JSON.parse(request.body);
-  const owner = event.repository?.owner?.login || event.repository?.owner?.name;
-  const repo = event.repository?.name;
 
   if (eventName === 'push') {
     const decision = shouldTrackPush({
