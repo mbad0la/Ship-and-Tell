@@ -102,6 +102,12 @@ export const githubWebhook = async (request) => {
     return { outputKey: 'accepted' };
   }
 
+  // The same signal for webhooks subscribed to "Workflow runs" rather than "Check suites".
+  if (eventName === 'workflow_run' && event.action === 'completed' && event.workflow_run?.head_branch) {
+    await pushWork({ kind: 'evaluate', owner, repo, branch: event.workflow_run.head_branch, headSha: event.workflow_run.head_sha });
+    return { outputKey: 'accepted' };
+  }
+
   // Older CI integrations report commit statuses. Our own review/approval status is skipped, or
   // every gate update would trigger another evaluation.
   if (eventName === 'status' && event.context !== STATUS_CONTEXT && event.state !== 'pending') {

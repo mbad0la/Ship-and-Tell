@@ -50,9 +50,13 @@ export const setCommitStatus = (owner, repo, sha, state, description, targetUrl)
     }),
   });
 
-/** Check runs (GitHub Actions and other apps) on a commit. Needs the token's Checks: read permission. */
-export const listCheckRuns = async (owner, repo, sha) =>
-  (await github(`/repos/${owner}/${repo}/commits/${sha}/check-runs?per_page=100`)).check_runs || [];
+/**
+ * GitHub Actions workflow runs for a commit. Needs the token's Actions: read permission.
+ * Check runs would also cover non-Actions CI, but fine-grained tokens can't be given the Checks
+ * permission (GitHub Apps only), so they always get 403 there.
+ */
+export const listWorkflowRuns = async (owner, repo, sha) =>
+  (await github(`/repos/${owner}/${repo}/actions/runs?head_sha=${sha}&per_page=100`)).workflow_runs || [];
 
 /** Commit statuses on a commit (older CI integrations, and our own review/approval). */
 export const listStatuses = async (owner, repo, sha) =>

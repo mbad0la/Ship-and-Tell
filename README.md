@@ -110,7 +110,7 @@ Create a **fine-grained personal access token** (Settings → Developer settings
 
   | Permission | Access | Used for |
   | --- | --- | --- |
-  | Checks | Read | `GET /repos/{owner}/{repo}/commits/{sha}/check-runs`, CI results |
+  | Actions | Read | `GET /repos/{owner}/{repo}/actions/runs?head_sha=`, CI results (fine-grained tokens can't have *Checks*, so CI is read from Actions workflow runs) |
   | Commit statuses | Read and write | `POST /repos/{owner}/{repo}/statuses/{sha}`, the merge gate; reading other CI statuses |
   | Contents | Read | `GET /repos/{owner}/{repo}/compare/{basehead}`, a branch's commits and diff |
   | Pull requests | Read and write | `GET /repos/{owner}/{repo}/pulls/{number}/commits` and `/reviews`, usage on merge and requested changes; close a rejected PR and comment on it |
@@ -122,7 +122,7 @@ Create a **fine-grained personal access token** (Settings → Developer settings
 ### 3. GitHub repository
 
 - **Settings → Webhooks:** payload URL = the web trigger URL, content type `application/json`, secret = `GITHUB_WEBHOOK_SECRET`,
-  events: *Pushes*, *Pull requests*, *Pull request reviews*, *Check suites* and *Statuses*.
+  events: *Pushes*, *Pull requests*, *Pull request reviews*, *Statuses*, and *Check suites* or *Workflow runs*.
 - **Settings → Branches:** protect `main`, require the status check `review/approval`.
 
 > **Private repositories:** everything works on a private repo (webhooks, drafting, refinement, and the commit status on the PR),

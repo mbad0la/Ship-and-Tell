@@ -15,7 +15,8 @@ const PASSING_CONCLUSIONS = ['success', 'neutral', 'skipped'];
  * Decide readiness for a PR's head commit.
  *
  * @param {object} args
- * @param {{ name: string, status: string, conclusion: string | null }[]} args.checkRuns From GET /commits/{sha}/check-runs.
+ * @param {{ name: string, status: string, conclusion: string | null }[]} args.checkRuns CI runs on the commit
+ *   (GitHub Actions workflow runs, see latestPerWorkflow).
  * @param {{ context: string, state: string }[]} args.statuses From GET /commits/{sha}/status (`statuses`).
  * @param {{ user: { login: string }, state: string }[]} args.reviews From GET /pulls/{n}/reviews, oldest first.
  * @param {string} args.ownContext Our own commit status context, which must never count as CI.
@@ -63,4 +64,21 @@ export const decideReadyMove = (readiness, status, names) => {
   if (readiness === 'ready' && !same(status, names.proposed)) return names.proposed;
   if (readiness === 'blocked' && !same(status, names.blocked)) return names.blocked;
   return null; // waiting, or already where it belongs
+};
+
+/**
+ * One run per workflow: the most recently created. A workflow re-triggered on the same commit
+ * (e.g. run again by hand) creates a new run, and only its result counts. Re-running jobs keeps
+ * the same run, whose status GitHub updates in place.
+ *
+ * @param {{ workflow_id: number, name: string, status: string, conclusion: string | null, created_at: string }[]} runs
+ * @returns {{ name: string, status: string, conclusion: string | null }[]}
+ */
+export const latestPerWorkflow = (runs = []) => {
+  const latest = new Map();
+  for (const run of runs) {
+    const current = latest.get(run.workflow_id);
+    if (!current || run.created_at > current.created_at) latest.set(run.workflow_id, run);
+  }
+  return [...latest.values()].map(({ name, status, conclusion }) => ({ name, status, conclusion }));
 };

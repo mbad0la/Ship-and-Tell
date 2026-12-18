@@ -9,7 +9,7 @@ import { parseDraft, parseRefinement, findIssueKey } from '../src/lib/draft-pars
 import { shouldTrackPush, shouldPropose, shouldStart, canRewrite, encodeBranch, buildPrRemoteLink, addPusher, buildSourceFooter } from '../src/lib/work-rules.js';
 import { buildRetroJql } from '../src/lib/retro-rules.js';
 import { withRetry } from '../src/lib/retry.js';
-import { decideReadiness, decideReadyMove } from '../src/lib/review-rules.js';
+import { decideReadiness, decideReadyMove, latestPerWorkflow } from '../src/lib/review-rules.js';
 
 const sign = (body, secret) => 'sha256=' + createHmac('sha256', secret).update(body).digest('hex');
 
@@ -238,4 +238,18 @@ test('reject: close an open PR once, with a neutral comment', () => {
   assert.equal(shouldCloseOnReject(failure, { ...open, mergedAt: '2026-12-18' }), false);
   assert.equal(shouldCloseOnReject(failure, { ...open, closedOnRejectAt: '2026-12-18' }), false); // only once
   assert.doesNotMatch(REJECTED_PR_COMMENT, /SHIP|jira|PM|ticket/i); // public on GitHub
+});
+
+test('CI runs: only the latest run of each workflow counts', () => {
+  const runs = [
+    { workflow_id: 1, name: 'CI', status: 'completed', conclusion: 'failure', created_at: '2026-12-18T10:00:00Z' },
+    { workflow_id: 1, name: 'CI', status: 'completed', conclusion: 'success', created_at: '2026-12-18T11:00:00Z' },
+    { workflow_id: 2, name: 'Lint', status: 'in_progress', conclusion: null, created_at: '2026-12-18T10:30:00Z' },
+  ];
+  assert.deepEqual(latestPerWorkflow(runs), [
+    { name: 'CI', status: 'completed', conclusion: 'success' },
+    { name: 'Lint', status: 'in_progress', conclusion: null },
+  ]);
+  assert.deepEqual(latestPerWorkflow(), []);
+  assert.equal(decideReadiness({ checkRuns: latestPerWorkflow(runs.slice(0, 2)), ownContext: 'review/approval' }).state, 'ready');
 });

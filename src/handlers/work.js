@@ -1,11 +1,11 @@
-import { compareBranch, setCommitStatus, listCheckRuns, listStatuses, listPrReviews } from '../lib/github';
+import { compareBranch, setCommitStatus, listWorkflowRuns, listStatuses, listPrReviews } from '../lib/github';
 import {
   createIssue, findCandidateIssues, getIssueSummary, getStatusInfo, updateIssueText, addComment, transitionTo, updateReceipt, upsertRemoteLink,
 } from '../lib/jira';
 import { draftTicket, refineTicket } from '../lib/drafter';
 import { findIssueKey } from '../lib/draft-parse';
 import { shouldStart, canRewrite, buildPrRemoteLink, addPusher, buildSourceFooter } from '../lib/work-rules';
-import { decideReadiness, decideReadyMove } from '../lib/review-rules';
+import { decideReadiness, decideReadyMove, latestPerWorkflow } from '../lib/review-rules';
 import { refreshGate } from '../lib/gate';
 import { config, statusNames, STATUS_CONTEXT } from '../lib/config';
 import { workKey, getWork, saveWork } from '../lib/store';
@@ -52,9 +52,10 @@ export const processBranchWork = async (event) => {
     console.log(`${key} has no commits ahead of ${baseBranch}; nothing to draft or refine`);
   }
 
-  if (kind === 'pr-raised' && record.issueKey) await propose(record);
-
+  // Save before proposing: the readiness check calls GitHub and can fail, and the branch's PR link
+  // must survive that, or a PM accepting or rejecting the ticket would never reach the PR.
   await saveWork(key, record);
+  if (kind === 'pr-raised' && record.issueKey) await propose(record);
   await refreshGate(record);
 };
 
@@ -184,12 +185,12 @@ const reEvaluate = async (key, headSha) => {
 /** Read CI and reviews for the PR's head commit and move the ticket to Proposed or Blocked. */
 const evaluateReadiness = async (record) => {
   const { owner, repo, headSha } = record;
-  const [checkRuns, statuses, reviews] = await Promise.all([
-    listCheckRuns(owner, repo, headSha),
+  const [workflowRuns, statuses, reviews] = await Promise.all([
+    listWorkflowRuns(owner, repo, headSha),
     listStatuses(owner, repo, headSha),
     listPrReviews(owner, repo, record.pr.number),
   ]);
-  const readiness = decideReadiness({ checkRuns, statuses, reviews, ownContext: STATUS_CONTEXT });
+  const readiness = decideReadiness({ checkRuns: latestPerWorkflow(workflowRuns), statuses, reviews, ownContext: STATUS_CONTEXT });
 
   const status = await getStatusInfo(record.issueKey);
   const target = decideReadyMove(readiness.state, status?.name, statusNames());
