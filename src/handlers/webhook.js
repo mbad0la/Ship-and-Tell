@@ -76,7 +76,7 @@ export const githubWebhook = async (request) => {
         headSha: pr.head.sha,
         // A PR can be the first event we see for a branch; credit its author until pushes arrive.
         pushedBy: pr.user?.login,
-        pr: { number: pr.number, url: pr.html_url, title: pr.title, body: (pr.body || '').slice(0, 2000) },
+        pr: { number: pr.number, url: pr.html_url, title: pr.title, body: (pr.body || '').slice(0, 2000), createdAt: pr.created_at },
       });
       return { outputKey: 'accepted' };
     }

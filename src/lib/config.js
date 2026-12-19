@@ -29,6 +29,10 @@ export const config = {
   // Statuses that let the PR merge. Anything else keeps the check pending.
   acceptedStatuses: () => list(process.env.ACCEPTED_STATUSES, 'Accepted'),
   issueType: () => process.env.ISSUE_TYPE || 'Task',
+  // Date field set to the PR's creation date when a PR is raised. Found by name unless an id
+  // (e.g. customfield_10015) is given, since custom field ids differ per site.
+  startDateFieldName: () => process.env.START_DATE_FIELD_NAME || 'Start date',
+  startDateFieldId: () => process.env.START_DATE_FIELD_ID,
   // How an accepted PR is merged: merge (a merge commit), squash or rebase.
   mergeMethod: () => process.env.MERGE_METHOD || 'merge',
 

@@ -89,3 +89,12 @@ export const buildSourceFooter = ({ owner, repo, branch, pr, pushers = [] }) =>
     pr ? `From PR: ${pr.url}` : `From branch: https://github.com/${owner}/${repo}/tree/${branch}`,
     ...(pushers.length > 0 ? [`Pushed by ${pushers.map((login) => `@${login}`).join(', ')}`] : []),
   ].join('\n');
+
+/**
+ * GitHub timestamp → Jira date-only value ("2026-12-19T00:06:18Z" → "2026-12-19"), in UTC like
+ * GitHub's own timestamps. Returns null for anything that isn't a valid timestamp.
+ */
+export const toJiraDate = (timestamp) => {
+  const date = new Date(timestamp ?? NaN);
+  return Number.isNaN(date.getTime()) ? null : date.toISOString().slice(0, 10);
+};
