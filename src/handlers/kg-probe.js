@@ -33,7 +33,7 @@ export const kgProbe = async ({ context }) => {
 
   // 1. Schema: argument types and return types of the three curated fields, and the PR role enum.
   result.schema = await step(async () => {
-    const res = await graph(`query {
+    const res = await graph(`query shipandtell_probeSchema {
       __schema { queryType { fields { name
         args { name type { kind name ofType { kind name ofType { kind name } } } }
         type { kind name ofType { kind name } } } } }
@@ -46,7 +46,7 @@ export const kgProbe = async ({ context }) => {
   // 2. Teams linked to this issue's space.
   result.teams = await step(() =>
     graph(
-      `query ($spaceAri: ID!) { atlassianTeamsBySpace(spaceAri: $spaceAri, first: 25) {
+      `query shipandtell_teamsBySpace($spaceAri: ID!) { atlassianTeamsBySpace(spaceAri: $spaceAri, first: 25) {
         edges { node { __typename ... on AtlassianTeam { id displayName } } } } }`,
       { spaceAri }
     )
@@ -57,7 +57,7 @@ export const kgProbe = async ({ context }) => {
   result.members = teamAri
     ? await step(() =>
         graph(
-          `query ($teamAri: ID!) { atlassianTeamMembers(teamAri: $teamAri, first: 25) {
+          `query shipandtell_teamMembers($teamAri: ID!) { atlassianTeamMembers(teamAri: $teamAri, first: 25) {
             edges { node { __typename ... on AtlassianUser { id accountId name } } } } }`,
           { teamAri }
         )
@@ -67,7 +67,7 @@ export const kgProbe = async ({ context }) => {
   // 4. The viewer's own recent PRs (created or reviewed), to see whether GitHub PRs reach the graph.
   result.viewerPullRequests = await step(() =>
     graph(
-      `query ($userId: ID!) { atlassianUserPullRequests(userId: $userId, since: "P90D", first: 25) {
+      `query shipandtell_userPullRequests($userId: ID!) { atlassianUserPullRequests(userId: $userId, since: "P90D", first: 25) {
         edges { node { __typename ... on ExternalPullRequest { id title url status } } } } }`,
       { userId: userAri }
     )
