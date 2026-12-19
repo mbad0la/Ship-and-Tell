@@ -6,7 +6,7 @@ import { verifyGithubSignature, getHeader } from '../src/lib/signature.js';
 import { parseTrailers, summariseUsage } from '../src/lib/trailers.js';
 import { decideGate, shouldCloseOnReject, shouldMergeOnAccept, REJECTED_PR_COMMENT } from '../src/lib/gate-rules.js';
 import { parseDraft, parseRefinement, findIssueKey } from '../src/lib/draft-parse.js';
-import { shouldTrackPush, shouldPropose, shouldStart, canRewrite, encodeBranch, buildPrRemoteLink, addPusher, buildSourceFooter } from '../src/lib/work-rules.js';
+import { shouldTrackPush, shouldPropose, shouldStart, canRewrite, encodeBranch, buildPrRemoteLink, addPusher, buildSourceFooter, toJiraDate } from '../src/lib/work-rules.js';
 import { buildRetroJql } from '../src/lib/retro-rules.js';
 import { withRetry } from '../src/lib/retry.js';
 import { decideReadiness, decideReadyMove, latestPerWorkflow, isAccepted } from '../src/lib/review-rules.js';
@@ -269,4 +269,11 @@ test('accept: merge an open PR that has not been merged or closed', () => {
   assert.equal(isAccepted('accepted', names), true);
   assert.equal(isAccepted('Proposed', names), false);
   assert.equal(isAccepted(null, names), false);
+});
+
+test('start date: a GitHub timestamp becomes a Jira date', () => {
+  assert.equal(toJiraDate('2026-12-19T00:06:18Z'), '2026-12-19');
+  assert.equal(toJiraDate('2026-12-18T23:59:59-02:00'), '2026-12-19'); // UTC, like GitHub
+  assert.equal(toJiraDate(undefined), null);
+  assert.equal(toJiraDate('not a date'), null);
 });

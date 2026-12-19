@@ -1,10 +1,10 @@
 import { compareBranch, setCommitStatus } from '../lib/github';
 import {
-  createIssue, findCandidateIssues, getIssueSummary, getStatusInfo, updateIssueText, addComment, transitionTo, updateReceipt, upsertRemoteLink,
+  createIssue, findCandidateIssues, getIssueSummary, getStatusInfo, updateIssueText, addComment, transitionTo, updateReceipt, upsertRemoteLink, setStartDateIfEmpty,
 } from '../lib/jira';
 import { draftTicket, refineTicket } from '../lib/drafter';
 import { findIssueKey } from '../lib/draft-parse';
-import { shouldStart, canRewrite, buildPrRemoteLink, addPusher, buildSourceFooter } from '../lib/work-rules';
+import { shouldStart, canRewrite, buildPrRemoteLink, addPusher, buildSourceFooter, toJiraDate } from '../lib/work-rules';
 import { decideReadyMove, isAccepted } from '../lib/review-rules';
 import { checkReadiness, mergeAccepted } from '../lib/readiness';
 import { refreshGate } from '../lib/gate';
@@ -28,7 +28,7 @@ export const processBranchWork = async (event) => {
   const key = workKey(owner, repo, branch);
   if (kind === 'evaluate') return reEvaluate(key, headSha);
   const record = { owner, repo, branch, pr: null, ...(await getWork(key)), baseBranch, headSha };
-  if (pr) record.pr = { number: pr.number, url: pr.url, title: pr.title };
+  if (pr) record.pr = { number: pr.number, url: pr.url, title: pr.title, createdAt: pr.createdAt };
   const pushersBefore = record.pushers?.length || 0;
   record.pushers = addPusher(record.pushers, pushedBy);
   const newPusher = record.pushers.length > pushersBefore;
@@ -166,7 +166,23 @@ const refine = async (record, { work, commits, files, newPusher }) => {
 const propose = async (record) => {
   await updateReceipt(record.issueKey, { pr: record.pr });
   await linkPr(record.issueKey, { owner: record.owner, repo: record.repo, ...record.pr });
+  await setStartDate(record);
   await evaluateReadiness(record);
+};
+
+/**
+ * The ticket's work started when its PR was created, so that's its start date. A nice-to-have:
+ * a missing field or a screen without it is logged rather than failing the event.
+ */
+const setStartDate = async (record) => {
+  const date = toJiraDate(record.pr.createdAt);
+  if (!date) return;
+  try {
+    const result = await setStartDateIfEmpty(record.issueKey, date);
+    console.log(`${record.issueKey} start date ${result.set ? `set to ${date}` : `not set: ${result.reason}`}`);
+  } catch (error) {
+    console.warn(`Could not set the start date on ${record.issueKey}: ${error.message}`);
+  }
 };
 
 /**

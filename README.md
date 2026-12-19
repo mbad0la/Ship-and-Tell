@@ -11,7 +11,7 @@ from it, has exactly one ticket:**
 | --- | --- |
 | First push to a new branch | Found or created, then moved to **In Progress** |
 | Later pushes | Refined so it describes everything on the branch |
-| PR raised (opened, or a draft marked ready) | Moved to **Proposed** once CI is green and no changes are requested; the PR's check waits for a PM |
+| PR raised (opened, or a draft marked ready) | Moved to **Proposed** once CI is green and no changes are requested; the PR's check waits for a PM; its **Start date** is set to the PR's creation date (if empty) |
 | CI fails, or a reviewer requests changes | Moved to **Blocked**, with the reason in a comment; back to Proposed once fixed |
 | PM accepts | The check turns green and the PR is **merged** (if CI is still green and no changes are requested). **Accepted is final.** |
 | PM rejects | The check turns red and the PR is closed with a neutral comment (the branch is kept, so it can be reopened) |
@@ -94,7 +94,7 @@ forge webtrigger                        # copy the github-webhook URL
 ```
 
 Optional variables: `IN_PROGRESS_STATUS`, `PROPOSED_STATUS`, `BLOCKED_STATUS`, `REJECTED_STATUS`, `ACCEPTED_STATUSES`,
-`IGNORED_BRANCH_PREFIXES`, `ISSUE_TYPE`, `LLM_MODEL`, `MERGE_METHOD` (`merge`, `squash` or `rebase`)
+`IGNORED_BRANCH_PREFIXES`, `ISSUE_TYPE`, `LLM_MODEL`, `MERGE_METHOD` (`merge`, `squash` or `rebase`), `START_DATE_FIELD_NAME` (default `Start date`) or `START_DATE_FIELD_ID`
 (defaults are in `src/lib/config.js`).
 
 ### What's visible on GitHub

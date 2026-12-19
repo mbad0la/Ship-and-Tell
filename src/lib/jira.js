@@ -147,3 +147,28 @@ export const updateReceipt = async (issueKey, patch) => {
     body: JSON.stringify({ ...current, ...patch, updatedAt: new Date().toISOString() }),
   });
 };
+
+/**
+ * Id of the start date field: the configured id, or the date field with the configured name
+ * (custom field ids differ per site). Null if there's no such field.
+ */
+const findStartDateField = async () => {
+  if (config.startDateFieldId()) return config.startDateFieldId();
+  const name = config.startDateFieldName().toLowerCase();
+  const fields = (await jira(route`/rest/api/3/field`)) || [];
+  return fields.find((field) => field.name?.toLowerCase() === name && field.schema?.type === 'date')?.id ?? null;
+};
+
+/**
+ * Set the ticket's start date, unless it already has one: a date someone chose by hand wins.
+ * @param {string} date Jira date, e.g. "2026-12-19".
+ * @returns {Promise<{ set: boolean, reason?: string }>}
+ */
+export const setStartDateIfEmpty = async (issueKey, date) => {
+  const fieldId = await findStartDateField();
+  if (!fieldId) return { set: false, reason: `no date field named "${config.startDateFieldName()}"` };
+  const issue = await jira(route`/rest/api/3/issue/${issueKey}?fields=${fieldId}`);
+  if (issue?.fields?.[fieldId]) return { set: false, reason: 'already set' };
+  await jira(route`/rest/api/3/issue/${issueKey}`, { method: 'PUT', body: JSON.stringify({ fields: { [fieldId]: date } }) });
+  return { set: true };
+};
