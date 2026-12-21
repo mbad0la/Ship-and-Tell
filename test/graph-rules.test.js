@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   pickPusherEmail, pickAccountId, teamIdsFrom, confluenceSpacesFrom, chooseRequirementSpaces, isRetryableGraphError,
-  relatedPages, accountIdsFrom, rankAssignee, assignmentComment,
+  relatedPages, accountIdsFrom, rankAssignee, assignmentComment, addDeveloper,
 } from '../src/lib/graph-rules.js';
 
 const commit = (email) => ({ commit: { author: { email } } });
@@ -115,4 +115,12 @@ test('rankAssignee falls back to the pusher, or nobody', () => {
 test('assignmentComment explains the choice', () => {
   assert.match(assignmentComment({ owned: ['Gate'], contributed: ['Receipts'], basis: 'pages' }), /owns Gate and contributes to Receipts/);
   assert.match(assignmentComment({ basis: 'pusher' }), /person who pushed/);
+});
+
+test('addDeveloper adds once and returns the same list when nothing changes', () => {
+  const developers = ['a'];
+  assert.deepEqual(addDeveloper(developers, 'b'), ['a', 'b']);
+  assert.equal(addDeveloper(developers, 'a'), developers);
+  assert.equal(addDeveloper(developers, null), developers);
+  assert.deepEqual(addDeveloper(undefined, 'a'), ['a']);
 });

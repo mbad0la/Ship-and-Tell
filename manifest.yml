@@ -1,4 +1,23 @@
 modules:
+  # ── Approval gate ─────────────────────────────────────────────────────
+  # Workflow condition: hides a transition from the ticket's assignee and from everyone who pushed
+  # to its branch (their Atlassian accounts are kept in the receipt's "developers" by work.js). Add it
+  # to Proposed → Accepted and Proposed → Rejected so developers can't approve their own work.
+  # (Not the Jira reporter: Ship-and-Tell itself creates the tickets.)
+  # Jira evaluates the expression; there is no function call. Tickets without a receipt only
+  # exclude the assignee.
+  jira:workflowCondition:
+    - key: not-the-developer
+      name: Not the developer (Ship-and-Tell)
+      description: Hides the transition from the ticket's assignee and from anyone who pushed the work, so someone else has to approve it.
+      expression: >-
+        (issue.assignee == null || issue.assignee.accountId != user.accountId)
+        && (issue.properties['ship-and-tell-receipt'] == null
+            || issue.properties['ship-and-tell-receipt'].developers == null
+            || !issue.properties['ship-and-tell-receipt'].developers.includes(user.accountId))
+      projectTypes:
+        - company-managed
+        - team-managed
   # ── UI ────────────────────────────────────────────────────────────────
   # Issue panel: shows the linked PR, planned-vs-shipped and AI cost.
   jira:issuePanel:

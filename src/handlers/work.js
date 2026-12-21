@@ -5,7 +5,7 @@ import {
 import { draftTicket, refineTicket } from '../lib/drafter';
 import { getRequirements } from '../lib/confluence';
 import { findAccountIdByEmail, teamConfluenceSpaces, suggestAssignee } from '../lib/graph';
-import { pickPusherEmail, chooseRequirementSpaces, relatedPages, assignmentComment } from '../lib/graph-rules';
+import { pickPusherEmail, chooseRequirementSpaces, relatedPages, assignmentComment, addDeveloper } from '../lib/graph-rules';
 import {
   buildDescriptionDoc, describeAsText, parseEngineering, spacesForRepo, orderRequirements, changeSignals,
 } from '../lib/product-rules';
@@ -63,6 +63,7 @@ export const processBranchWork = async (event, context) => {
     } else if (kind === 'push') {
       await refine(record, { work, commits, files, newPusher, requirements });
     }
+    await recordDeveloper(record, accountId);
   } else {
     console.log(`${key} has no commits ahead of ${baseBranch}; nothing to draft or refine`);
   }
@@ -90,6 +91,19 @@ const requirementSpaces = async ({ owner, repo, pusherEmail, commits, installCon
   console.log(`Requirement spaces for ${owner}/${repo} from ${source}: ${spaces.map((space) => space.key).join(', ') || 'none'}` +
     (accountId ? '' : email ? ' (pusher email has no Atlassian account)' : ' (no usable pusher email)'));
   return { spaces, accountId };
+};
+
+/**
+ * Remember who did the work (everyone who pushed), as Atlassian accounts, on the ticket's receipt.
+ * The "Not the developer" workflow condition (manifest.yml) reads it so they can't approve their
+ * own work. This is not the Jira reporter: Ship-and-Tell creates the tickets.
+ */
+const recordDeveloper = async (record, accountId) => {
+  if (!record.issueKey || !accountId) return;
+  const developers = addDeveloper(record.developers, accountId);
+  if (developers === record.developers) return;
+  record.developers = developers;
+  await updateReceipt(record.issueKey, { developers });
 };
 
 /**
