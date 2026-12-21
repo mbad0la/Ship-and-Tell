@@ -8,10 +8,18 @@ import api from '@forge/api';
  * Remove once the assignment feature is built on what this finds.
  */
 
-const graph = async (query, variables) => {
+const once = async (query, variables) => {
   const response = await api.asUser().requestTeamworkGraph(query, variables);
   const body = await response.json().catch(() => null);
   return { status: response.status, data: body?.data ?? null, errors: body?.errors ?? null };
+};
+
+// The graph sometimes answers PERMISSION_RATE_LIMITED (marked retryable): wait briefly and retry once.
+const graph = async (query, variables) => {
+  const first = await once(query, variables);
+  if (!first.errors?.some((error) => error.extensions?.retryable)) return first;
+  await new Promise((resolve) => setTimeout(resolve, 1500));
+  return { ...(await once(query, variables)), retried: true };
 };
 
 const step = async (fn) => {
@@ -24,33 +32,45 @@ const step = async (fn) => {
 
 const FIELDS = ['atlassianTeamsBySpace', 'atlassianTeamMembers', 'atlassianUserPullRequests'];
 
+// Render a GraphQL type reference as written in SDL, e.g. `[AtlassianUserContentRole!]` or `ID!`.
+const typeName = (type) => {
+  if (!type) return '?';
+  if (type.kind === 'NON_NULL') return `${typeName(type.ofType)}!`;
+  if (type.kind === 'LIST') return `[${typeName(type.ofType)}]`;
+  return type.name;
+};
+
+// `name(arg: Type, ...): ReturnType`, one line per query.
+const signature = (field) =>
+  `${field.name}(${field.args.map((arg) => `${arg.name}: ${typeName(arg.type)}`).join(', ')}): ${typeName(field.type)}`;
+
+// Queries the explorer doesn't call: raw/custom query languages, lookups by unknown ids, and the
+// ones the steps above already run.
+const EXPLORE_SKIP = ['echo', 'cypherQuery', 'customQuery', 'objects', 'atlassianGoalByAri', ...FIELDS];
+
 export const kgProbe = async ({ context }) => {
   const cloudId = context.cloudId;
   const projectId = context.extension?.project?.id;
   const spaceAri = `ari:cloud:jira:${cloudId}:project/${projectId}`; // format not documented; checked here
   const userAri = `ari:cloud:identity::user/${context.accountId}`;
-  const result = { inputs: { spaceAri, userAri } };
+  const issueAri = `ari:cloud:jira:${cloudId}:issue/${context.extension?.issue?.id}`;
+  const result = { inputs: { spaceAri, userAri, issueAri } };
 
-  // 1. Schema: argument types and return types of the three curated fields, and the PR role enum.
+  // 1. Schema: a one-line signature for every curated query, plus the PR role enum.
+  let queryFields = [];
   result.schema = await step(async () => {
     const res = await graph(`query shipandtell_probeSchema {
       __schema { queryType { fields { name
-        args { name type { kind name ofType { kind name ofType { kind name } } } }
+        args { name type { kind name ofType { kind name ofType { kind name ofType { kind name } } } } }
         type { kind name ofType { kind name } } } } }
       roles: __type(name: "AtlassianUserPullRequestRole") { enumValues { name } }
     }`);
-    const fields = res.data?.__schema?.queryType?.fields?.filter((field) => FIELDS.includes(field.name)) ?? null;
-    const all = res.data?.__schema?.queryType?.fields ?? [];
-    // Every curated query on this site, and the full signature of any that could lead to
-    // Confluence pages (directly, or through a team, space or repository link).
-    const pageRelatedFields = all.filter((field) => /confluence|page|document|content|link/i.test(field.name));
+    queryFields = res.data?.__schema?.queryType?.fields ?? [];
     return {
       status: res.status,
       errors: res.errors,
-      fields,
       roles: res.data?.roles ?? null,
-      allFieldNames: all.map((field) => field.name),
-      pageRelatedFields,
+      signatures: queryFields.map(signature),
     };
   });
 
@@ -83,6 +103,70 @@ export const kgProbe = async ({ context }) => {
       { userId: userAri }
     )
   );
+
+  // 5. Pages the viewer has worked on: the shape of atlassianUserContent (role enum, node types).
+  result.contentSchema = await step(async () => {
+    const res = await graph(`query shipandtell_probeContentSchema {
+      roles: __type(name: "AtlassianUserContentRole") { enumValues { name } }
+      connection: __type(name: "AtlassianUserContentConnection") { fields { name
+        type { kind name ofType { kind name ofType { kind name ofType { kind name } } } } } }
+    }`);
+    return { status: res.status, errors: res.errors, ...res.data };
+  });
+
+  // 6. The viewer's own content from the last 90 days; __typename shows which node types come back.
+  result.viewerContent = await step(() =>
+    graph(
+      `query shipandtell_userContent($userId: ID!) { atlassianUserContent(userId: $userId, since: "P90D", first: 25) {
+        edges { node { __typename } } } }`,
+      { userId: userAri }
+    )
+  );
+
+  // 7. Explore: call every other connection query whose required arguments can be filled from this
+  // issue's context, and record which node types come back. Answers "what could we query?".
+  const valueFor = (field, arg) => {
+    if (arg.name === 'userId') return userAri;
+    if (arg.name === 'spaceAri') return spaceAri;
+    if (arg.name === 'teamAri' || (arg.name === 'id' && /team/i.test(field.name))) return teamAri;
+    if (arg.name === 'id' && field.name.startsWith('jiraWorkItem')) return issueAri;
+    if (arg.name === 'since' || arg.name === 'window') return 'P90D';
+    return undefined;
+  };
+  result.explore = {};
+  const typenames = new Set();
+  // Calls run in parallel: a resolver has about 25 seconds in total.
+  const calls = [];
+  for (const field of queryFields) {
+    if (EXPLORE_SKIP.includes(field.name) || !/Connection$/.test(typeName(field.type).replace('!', ''))) continue;
+    const required = field.args.filter((arg) => arg.type.kind === 'NON_NULL');
+    const missing = required.filter((arg) => valueFor(field, arg) === undefined).map((arg) => arg.name);
+    if (missing.length > 0) {
+      result.explore[field.name] = { skipped: `no value for ${missing.join(', ')}` };
+      continue;
+    }
+    const variables = Object.fromEntries(required.map((arg) => [arg.name, valueFor(field, arg)]));
+    const declared = required.map((arg) => `$${arg.name}: ${typeName(arg.type)}`).join(', ');
+    const passed = [...required.map((arg) => `${arg.name}: $${arg.name}`), ...(field.args.some((arg) => arg.name === 'first') ? ['first: 5'] : [])].join(', ');
+    const opName = `shipandtell_${field.name}`.slice(0, 100);
+    calls.push(step(async () => {
+      const res = await graph(`query ${opName}${declared ? `(${declared})` : ''} { ${field.name}(${passed}) { edges { node { __typename } } } }`, variables);
+      const nodes = res.data?.[field.name]?.edges?.map((edge) => edge.node?.__typename) ?? null;
+      nodes?.forEach((name) => name && typenames.add(name));
+      return { status: res.status, count: nodes?.length ?? null, nodeTypes: nodes ? [...new Set(nodes)] : null, errors: res.errors };
+    }).then((outcome) => { result.explore[field.name] = outcome; }));
+  }
+  await Promise.all(calls);
+
+  // 8. Fields of every node type that came back, so real queries can select them.
+  result.nodeTypes = await step(async () => {
+    const out = {};
+    await Promise.all([...typenames].map(async (name) => {
+      const res = await graph(`query shipandtell_probeType($name: String!) { __type(name: $name) { fields { name type { kind name ofType { kind name } } } } }`, { name });
+      out[name] = res.data?.__type?.fields?.map((field) => `${field.name}: ${typeName(field.type)}`) ?? res.errors;
+    }));
+    return out;
+  });
 
   return result;
 };
