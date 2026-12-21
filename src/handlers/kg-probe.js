@@ -168,5 +168,44 @@ export const kgProbe = async ({ context }) => {
     return out;
   });
 
+  // 9. Follow the viewer's Confluence content: fetch ids for the node types step 7 found, then ask
+  // the graph for each page's linked pages, owners and contributors.
+  const contentTypes = result.explore?.atlassianUserContent?.nodeTypes ?? [];
+  const withId = contentTypes.filter((name) => result.nodeTypes?.[name]?.some?.((field) => field.startsWith('id:')));
+  result.pages = withId.length === 0
+    ? { skipped: `no content node types with an id (found: ${contentTypes.join(', ') || 'none'})` }
+    : await step(async () => {
+        const fragments = withId.map((name) => `... on ${name} { id }`).join(' ');
+        const res = await graph(
+          `query shipandtell_userPages($userId: ID!) { atlassianUserContent(userId: $userId, since: "P90D", first: 5) {
+            edges { node { __typename ${fragments} } } } }`,
+          { userId: userAri }
+        );
+        const ids = res.data?.atlassianUserContent?.edges?.map((edge) => edge.node?.id).filter(Boolean) ?? [];
+        const first = ids[0];
+        if (!first) return { contentErrors: res.errors, ids };
+        const follow = async (field) => {
+          const out = await graph(`query shipandtell_${field}($id: ID!) { ${field}(id: $id, first: 5) { edges { node { __typename } } } }`, { id: first });
+          return { nodeTypes: out.data?.[field]?.edges?.map((edge) => edge.node?.__typename) ?? null, errors: out.errors };
+        };
+        const [linked, owners, contributors] = await Promise.all(
+          ['confluencePageLinkedConfluencePages', 'confluencePageOwners', 'confluencePageContributors'].map(follow)
+        );
+        return { ids, firstPage: first, linked, owners, contributors };
+      });
+
+  // 10. Raw Cypher: is it open to this app? The connection's shape, then one tiny query.
+  result.cypher = await step(async () => {
+    const shape = await graph(`query shipandtell_cypherShape { __type(name: "CypherQueryConnection") { fields { name
+      type { kind name ofType { kind name ofType { kind name } } } } } }`);
+    const run = await graph(`query shipandtell_cypherTry { cypherQuery(query: "MATCH (n) RETURN n LIMIT 1", first: 1) { __typename } }`);
+    return {
+      connectionFields: shape.data?.__type?.fields?.map((field) => `${field.name}: ${typeName(field.type)}`) ?? shape.errors,
+      tryStatus: run.status,
+      tryData: run.data,
+      tryErrors: run.errors,
+    };
+  });
+
   return result;
 };
