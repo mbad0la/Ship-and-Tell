@@ -4,7 +4,9 @@ import {
 } from '../lib/jira';
 import { draftTicket, refineTicket } from '../lib/drafter';
 import { getRequirements } from '../lib/confluence';
-import { buildDescriptionDoc, describeAsText, parseEngineering } from '../lib/product-rules';
+import {
+  buildDescriptionDoc, describeAsText, parseEngineering, spacesForRepo, orderRequirements, changeSignals,
+} from '../lib/product-rules';
 import { findIssueKey } from '../lib/draft-parse';
 import { shouldStart, canRewrite, buildPrRemoteLink, addPusher, buildSourceFooter, toJiraDate } from '../lib/work-rules';
 import { decideReadyMove, isAccepted } from '../lib/review-rules';
@@ -46,9 +48,12 @@ export const processBranchWork = async (event) => {
   const work = { branch, title: record.pr?.title, body: pr?.body };
 
   if (commits.length > 0) {
-    // The team's product requirements, for the ticket's Product view. None configured (or
-    // Confluence unreachable): the ticket is still written, without requirement tags.
-    const requirements = (await getRequirements()) || [];
+    // The team's product requirements, for the ticket's Product view: the spaces mapped to this
+    // repo (or the defaults), with the pages most related to this push first, so they're the
+    // ones that fit in the prompt. None configured, or Confluence unreachable: the ticket is
+    // still written, without requirement tags.
+    const spaces = spacesForRepo({ owner, repo }, config.requirementSpaces());
+    const requirements = orderRequirements((await getRequirements(spaces)) || [], changeSignals({ work, commits, files }));
     if (!record.issueKey) {
       await start(key, record, { work, commits, files, requirements });
     } else if (kind === 'push') {

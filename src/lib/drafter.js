@@ -20,8 +20,9 @@ const TICKET_SHAPE = `"summary":"imperative, <80 chars",
 },
 "engineering":["what the code does, 2-5 short lines"]`;
 
-const PRODUCT_RULES = `The input's "requirements" are the team's broad product requirements (Confluence pages). They are not
-specs of this change: work out yourself how the change relates to them.
+const PRODUCT_RULES = `The input's "requirements" are the team's broad product requirements (Confluence pages, possibly from
+several spaces, most related to this change first). They are not specs of this change: work out yourself how the
+change relates to them.
 - behaviours: up to 5 user-visible behaviours this branch adds or changes. Empty list for changes users can't see
   (refactors, tooling, tests). Tag each with the requirement it serves, or null if none covers it.
 - related: up to 3 requirements this change delivers, touches or works against. Empty if none relate.

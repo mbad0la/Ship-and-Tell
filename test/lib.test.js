@@ -13,6 +13,7 @@ import { decideReadiness, decideReadyMove, latestPerWorkflow, isAccepted } from 
 import {
   htmlToText, selectRequirementPages, buildRequirementsContext, parseProduct, parseEngineering, describeAsText,
   buildDescriptionDoc, buildRequirementComment, jiraIssueUrl, pagesToComment,
+  parseSpaceList, parseRepoSpaces, spacesForRepo, keywords, changeSignals, orderRequirements,
 } from '../src/lib/product-rules.js';
 
 const sign = (body, secret) => 'sha256=' + createHmac('sha256', secret).update(body).digest('hex');
@@ -427,4 +428,73 @@ test('write-back: the requirement comment links the ticket and is escaped', () =
   assert.match(html, /Delivers &quot;low-light&quot;/);
   assert.deepEqual(pagesToComment([{ id: '11' }, { id: '12' }], ['11']), [{ id: '12' }]);
   assert.deepEqual(pagesToComment(undefined, undefined), []);
+});
+
+// --- Several spaces ---
+
+test('spaces: lists, root pages, and per-repo mappings', () => {
+  assert.deepEqual(parseSpaceList(' TT, DESIGN:240 ,,'), [{ key: 'TT' }, { key: 'DESIGN', rootId: '240' }]);
+  assert.deepEqual(parseSpaceList(undefined), []);
+
+  const byRepo = parseRepoSpaces('ticker-tape=TT,DESIGN:240; mbad0la/Ship-and-Tell=SAT; broken; =X');
+  assert.deepEqual([...byRepo.keys()], ['ticker-tape', 'mbad0la/ship-and-tell']);
+
+  const defaults = [{ key: 'ALL' }];
+  assert.deepEqual(spacesForRepo({ owner: 'mbad0la', repo: 'Ticker-Tape' }, { byRepo, defaults }).map((s) => s.key), ['TT', 'DESIGN']);
+  assert.deepEqual(spacesForRepo({ owner: 'mbad0la', repo: 'Ship-and-Tell' }, { byRepo, defaults }).map((s) => s.key), ['SAT']);
+  assert.deepEqual(spacesForRepo({ owner: 'someone', repo: 'Ship-and-Tell' }, { byRepo, defaults }), defaults); // owner/repo must match
+  assert.deepEqual(spacesForRepo({ owner: 'x', repo: 'y' }, { byRepo: new Map(), defaults: [] }), []);
+});
+
+test('relevance: what a push is about, from the GitHub event', () => {
+  assert.deepEqual([...keywords('Add darkMode toggle to public/styles.css (#12)')], ['dark', 'mode', 'toggle', 'public', 'styles']);
+  const signals = changeSignals({
+    work: { branch: 'feature/dark-mode', title: 'Dark theme' },
+    commits: [{ commit: { message: 'Persist theme choice' } }],
+    files: [{ filename: 'public/theme.js' }],
+  });
+  for (const word of ['dark', 'mode', 'theme', 'persist', 'choice', 'public']) assert.ok(signals.has(word), word);
+  assert.ok(!signals.has('feature'), 'stop words are ignored');
+});
+
+test('relevance: related pages first within a space, and spaces take turns', () => {
+  const pages = [
+    { id: '1', spaceKey: 'TT', title: 'Market data', text: 'Prices refresh every second' },
+    { id: '2', spaceKey: 'TT', title: 'Watchlist', text: 'Traders keep a watchlist' },
+    { id: '3', spaceKey: 'TT', title: 'Accessibility', text: 'Users can switch to a dark theme' },
+    { id: '4', spaceKey: 'DESIGN', title: 'Dark theme colours', text: 'Palette for the dark theme' },
+    { id: '5', spaceKey: 'DESIGN', title: 'Typography', text: 'Fonts' },
+  ];
+  const ordered = orderRequirements(pages, keywords('dark theme toggle'));
+  // TT's best (3), DESIGN's best (4), then the rest of each space in Confluence's order.
+  assert.deepEqual(ordered.map((p) => p.id), ['3', '4', '1', '5', '2']);
+  assert.deepEqual(orderRequirements([], new Set()), []);
+  // An empty section page doesn't take its space's turn.
+  const withSection = [{ id: '0', spaceKey: 'TT', title: 'Requirements', text: '' }, ...pages];
+  assert.deepEqual(orderRequirements(withSection, keywords('dark theme toggle')).map((p) => p.id), ['3', '4', '1', '5', '2']);
+  // Nothing related: Confluence's order, still alternating between spaces.
+  assert.deepEqual(orderRequirements(pages, new Set()).map((p) => p.id), ['1', '4', '2', '5', '3']);
+});
+
+test('several spaces: the space is sent to Claude and named on the ticket', () => {
+  const pages = [
+    { id: '11', title: 'Theming', url: 'https://example.atlassian.net/wiki/x/11', spaceName: 'Ticker Tape', text: 'Dark theme' },
+    { id: '40', title: 'Colours', url: 'https://example.atlassian.net/wiki/x/40', spaceName: 'Design', text: 'Palette' },
+  ];
+  assert.deepEqual(buildRequirementsContext(pages)[1], { id: '40', title: 'Colours', space: 'Design', text: 'Palette' });
+
+  const product = parseProduct({
+    behaviours: [{ text: 'Toggle switches theme', requirementId: '11' }],
+    related: [{ requirementId: '40', relation: 'uses the palette' }],
+  }, pages);
+  assert.equal(product.labelSpaces, true);
+  const doc = buildDescriptionDoc({ product, engineering: [] });
+  const lines = doc.content.map(textOf);
+  assert.ok(lines.includes('Toggle switches theme → Theming (Ticker Tape)'));
+  assert.ok(lines.includes('Colours (Design): uses the palette'));
+
+  // One space: no labels.
+  const single = parseProduct({ related: [{ requirementId: '11' }] }, [pages[0]]);
+  assert.equal(single.labelSpaces, undefined);
+  assert.ok(buildDescriptionDoc({ product: { ...single, userImpact: 'x' } }).content.map(textOf).includes('Theming'));
 });

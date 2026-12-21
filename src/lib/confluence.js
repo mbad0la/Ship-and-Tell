@@ -1,5 +1,4 @@
 import api, { route, assumeTrustedRoute } from '@forge/api';
-import { config } from './config';
 import { htmlToText, selectRequirementPages } from './product-rules';
 
 /**
@@ -21,46 +20,61 @@ const confluence = async (path, options = {}) => {
 const MAX_LIST_REQUESTS = 4;
 
 /**
- * The product requirements: every current page in CONFLUENCE_SPACE_KEY, or only the subtree under
- * REQUIREMENTS_ROOT_PAGE_ID, as plain text with a link to each page.
- *
- * Returns null when no space is configured or Confluence can't be reached (e.g. the app isn't
- * connected to Confluence yet). Tickets are still written then, just without requirement tags.
- *
- * @returns {Promise<{ id: string, title: string, url: string, text: string }[] | null>}
+ * One space's requirement pages: every current page, or only the subtree under `rootId`, as plain
+ * text with a link to each page and the space it came from.
  */
-export const getRequirements = async () => {
-  const spaceKey = config.confluenceSpaceKey();
-  if (!spaceKey) return null;
-  try {
-    const spaces = await confluence(route`/wiki/api/v2/spaces?keys=${spaceKey}&limit=1`);
-    const space = spaces?.results?.[0];
-    if (!space) {
-      console.warn(`Confluence space ${spaceKey} not found, or the app can't see it`);
-      return null;
-    }
-
-    const pages = [];
-    let base = null;
-    let next = route`/wiki/api/v2/spaces/${space.id}/pages?status=current&body-format=storage&limit=50`;
-    for (let i = 0; next && i < MAX_LIST_REQUESTS; i += 1) {
-      const result = await confluence(next);
-      base = base || result?._links?.base;
-      pages.push(...(result?.results || []));
-      // The next link is a path Confluence itself returned.
-      next = result?._links?.next ? assumeTrustedRoute(result._links.next) : null;
-    }
-
-    return selectRequirementPages(pages, config.requirementsRootPageId()).map((page) => ({
-      id: String(page.id),
-      title: page.title,
-      url: `${base}${page._links?.webui || ''}`,
-      text: htmlToText(page.body?.storage?.value || ''),
-    }));
-  } catch (error) {
-    console.warn(`Could not read requirements from Confluence space ${spaceKey}: ${error.message}`);
-    return null;
+const getSpaceRequirements = async ({ key, rootId }) => {
+  const spaces = await confluence(route`/wiki/api/v2/spaces?keys=${key}&limit=1`);
+  const space = spaces?.results?.[0];
+  if (!space) {
+    console.warn(`Confluence space ${key} not found, or the app can't see it`);
+    return [];
   }
+
+  const pages = [];
+  let base = null;
+  let next = route`/wiki/api/v2/spaces/${space.id}/pages?status=current&body-format=storage&limit=50`;
+  for (let i = 0; next && i < MAX_LIST_REQUESTS; i += 1) {
+    const result = await confluence(next);
+    base = base || result?._links?.base;
+    pages.push(...(result?.results || []));
+    // The next link is a path Confluence itself returned.
+    next = result?._links?.next ? assumeTrustedRoute(result._links.next) : null;
+  }
+
+  return selectRequirementPages(pages, rootId).map((page) => ({
+    id: String(page.id),
+    title: page.title,
+    url: `${base}${page._links?.webui || ''}`,
+    spaceKey: key,
+    spaceName: space.name || key,
+    text: htmlToText(page.body?.storage?.value || ''),
+  }));
+};
+
+/**
+ * The product requirements from the given spaces (see spacesForRepo), in the order listed.
+ *
+ * A space that can't be read is skipped with a warning; the others still count. Returns null when
+ * no spaces are given or none could be read (e.g. the app isn't connected to Confluence yet).
+ * Tickets are still written then, just without requirement tags.
+ *
+ * @param {{ key: string, rootId?: string }[]} spaces
+ * @returns {Promise<{ id: string, title: string, url: string, spaceKey: string, spaceName: string, text: string }[] | null>}
+ */
+export const getRequirements = async (spaces = []) => {
+  if (!spaces.length) return null;
+  const pages = [];
+  let readAny = false;
+  for (const space of spaces) {
+    try {
+      pages.push(...(await getSpaceRequirements(space)));
+      readAny = true;
+    } catch (error) {
+      console.warn(`Could not read requirements from Confluence space ${space.key}: ${error.message}`);
+    }
+  }
+  return readAny ? pages : null;
 };
 
 /** Add a footer comment (storage format) to a page. */

@@ -75,6 +75,103 @@ export const selectRequirementPages = (pages, rootId) => {
   return pages.filter((page) => keep.has(String(page.id)));
 };
 
+// --- Which spaces, and which pages first ---
+
+/**
+ * A list of requirement spaces: "TT, DESIGN:240" → [{ key: 'TT' }, { key: 'DESIGN', rootId: '240' }].
+ * The optional ":<page id>" limits that space to a root page and everything under it.
+ */
+export const parseSpaceList = (value = '') =>
+  value
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean)
+    .map((item) => {
+      const [key, rootId] = item.split(':').map((part) => part.trim());
+      return rootId ? { key, rootId } : { key };
+    })
+    .filter(({ key }) => key);
+
+/**
+ * Per-repo spaces: "ticker-tape=TT,DESIGN:240; mbad0la/Ship-and-Tell=SAT" → Map of
+ * lower-cased repo ("ticker-tape" or "owner/repo") → space list.
+ */
+export const parseRepoSpaces = (value = '') =>
+  new Map(
+    value
+      .split(';')
+      .map((entry) => entry.split('='))
+      .filter(([repo, spaces]) => repo?.trim() && spaces?.trim())
+      .map(([repo, spaces]) => [repo.trim().toLowerCase(), parseSpaceList(spaces)]),
+  );
+
+/**
+ * The spaces to read for a push or PR in this repo: its own mapping ("owner/repo" first, then the
+ * bare repo name), otherwise the defaults.
+ */
+export const spacesForRepo = ({ owner, repo }, { byRepo = new Map(), defaults = [] }) =>
+  byRepo.get(`${owner}/${repo}`.toLowerCase()) || byRepo.get(String(repo).toLowerCase()) || defaults;
+
+const STOP_WORDS = new Set(
+  ('this that with from have will when then them they their there were what into also only more some such than ' +
+   'should could would about after before other these those which while where your must each been being does ' +
+   'make made uses used using adds added update updated change changes changed file files code test tests main ' +
+   'feature branch merge pull request commit fix fixes').split(' '),
+);
+
+/** Distinct meaningful words (4+ letters, not stop words), split on non-letters so paths and camelCase count. */
+export const keywords = (value = '') =>
+  new Set(
+    String(value)
+      .replace(/([a-z])([A-Z])/g, '$1 $2')
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter((word) => word.length >= 4 && !STOP_WORDS.has(word) && !/^\d+$/.test(word)),
+  );
+
+/** What a push or PR is about, from the GitHub event: branch, PR title and body, commits, changed paths. */
+export const changeSignals = ({ work = {}, commits = [], files = [] }) =>
+  keywords([
+    work.branch,
+    work.title,
+    work.body,
+    ...commits.map((c) => c.commit?.message),
+    ...files.map((f) => f.filename),
+  ].filter(Boolean).join(' '));
+
+/**
+ * Order requirement pages so the prompt budget goes to the right ones: within each space, pages
+ * that share more words with the change come first (a title match counts triple); then the spaces
+ * take turns, so one big space can't crowd out a small one. Ties keep Confluence's order.
+ * Pages with no text are dropped.
+ * @param {{ id: string, title: string, text: string, spaceKey?: string }[]} pages
+ * @param {Set<string>} signals From changeSignals.
+ */
+export const orderRequirements = (pages, signals) => {
+  const score = (page) => {
+    const title = keywords(page.title);
+    const text = keywords(page.text);
+    let total = 0;
+    for (const word of signals) total += (title.has(word) ? 3 : 0) + (text.has(word) ? 1 : 0);
+    return total;
+  };
+  // Pages without text (e.g. section pages that only list their children) would only use up a
+  // space's turn, so they're left out here.
+  const withText = pages.filter((page) => (page.text || '').trim());
+  const bySpace = new Map();
+  withText.forEach((page, index) => {
+    const space = page.spaceKey || '';
+    if (!bySpace.has(space)) bySpace.set(space, []);
+    bySpace.get(space).push({ page, index, score: score(page) });
+  });
+  const queues = [...bySpace.values()].map((list) => list.sort((a, b) => b.score - a.score || a.index - b.index));
+  const ordered = [];
+  for (let round = 0; ordered.length < withText.length; round += 1) {
+    for (const queue of queues) if (queue[round]) ordered.push(queue[round].page);
+  }
+  return ordered;
+};
+
 /**
  * Requirements as Claude sees them: id, title and plain text, within the size limits.
  * Pages without text (e.g. section pages that only list their children) are skipped.
@@ -87,7 +184,7 @@ export const buildRequirementsContext = (pages, limits = LIMITS) => {
     if (context.length >= limits.pages || total >= limits.totalChars) break;
     const text = (page.text || '').slice(0, Math.min(limits.charsPerPage, limits.totalChars - total));
     if (!text.trim()) continue;
-    context.push({ id: String(page.id), title: page.title, text });
+    context.push({ id: String(page.id), title: page.title, ...(page.spaceName ? { space: page.spaceName } : {}), text });
     total += text.length;
   }
   return context;
@@ -113,7 +210,7 @@ export const parseProduct = (raw, pages = []) => {
   const haveRequirements = byId.size > 0;
   const ref = (id) => {
     const page = byId.get(String(id));
-    return page ? { id: String(page.id), title: page.title, url: page.url } : null;
+    return page ? { id: String(page.id), title: page.title, url: page.url, ...(page.spaceName ? { space: page.spaceName } : {}) } : null;
   };
 
   const behaviours = (Array.isArray(product.behaviours) ? product.behaviours : [])
@@ -138,11 +235,14 @@ export const parseProduct = (raw, pages = []) => {
     .map(({ page, relation }) => ({ ...page, relation }))
     .slice(0, LIMITS.related);
 
+  // With requirements from more than one space, the ticket names the space next to each page.
+  const spaceCount = new Set(pages.map((page) => page.spaceName).filter(Boolean)).size;
   return {
     userImpact: clean(product.userImpact, LIMITS.userImpactChars),
     behaviours,
     related,
     risks: cleanList(product.risks, LIMITS.risks),
+    ...(spaceCount > 1 ? { labelSpaces: true } : {}),
   };
 };
 
@@ -176,10 +276,17 @@ const linkify = (line) =>
     .filter(Boolean)
     .map((part) => (/^https?:\/\//.test(part) ? link(part, part) : text(part)));
 
-const behaviourTag = (requirement) => {
+/** " (Design)" after a page title, when the ticket draws on several spaces. */
+const spaceSuffix = (page, labelSpaces) => (labelSpaces && page.space ? [text(` (${page.space})`)] : []);
+
+const behaviourTag = (requirement, labelSpaces) => {
   if (requirement === undefined) return [];
   if (requirement === null) return [text(' → '), strong('not covered by requirements')];
-  return [text(' → '), text(requirement.title, [{ type: 'em' }, { type: 'link', attrs: { href: requirement.url } }])];
+  return [
+    text(' → '),
+    text(requirement.title, [{ type: 'em' }, { type: 'link', attrs: { href: requirement.url } }]),
+    ...spaceSuffix(requirement, labelSpaces),
+  ];
 };
 
 /**
@@ -197,11 +304,11 @@ export const buildDescriptionDoc = ({ product, engineering = [], footer = '' }) 
     if (p.userImpact) content.push(paragraph(strong('What changes for users: '), text(p.userImpact)));
     if (p.behaviours?.length) {
       content.push(paragraph(strong('New behaviours')));
-      content.push(bullets(p.behaviours.map((b) => [text(b.text), ...behaviourTag(b.requirement)])));
+      content.push(bullets(p.behaviours.map((b) => [text(b.text), ...behaviourTag(b.requirement, p.labelSpaces)])));
     }
     if (p.related?.length) {
       content.push(paragraph(strong('Related requirements')));
-      content.push(bullets(p.related.map((r) => [link(r.title, r.url), ...(r.relation ? [text(`: ${r.relation}`)] : [])])));
+      content.push(bullets(p.related.map((r) => [link(r.title, r.url), ...spaceSuffix(r, p.labelSpaces), ...(r.relation ? [text(`: ${r.relation}`)] : [])])));
     }
     if (p.risks?.length) {
       content.push(paragraph(strong('Risks and rollout')));

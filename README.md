@@ -27,7 +27,7 @@ from it, has exactly one ticket:**
    tickets, and tickets that existed before the branch, are never rewritten.
 
    **The Product view.** Every draft and refinement also relates the change to the team's broad product
-   requirements, read from a Confluence space (`CONFLUENCE_SPACE_KEY`). Requirements aren't specs of the change:
+   requirements, read from Confluence spaces chosen per repo (see step 5). Requirements aren't specs of the change:
    Claude works out how the change relates to them, in the same call that writes the ticket. The description
    reads Product first:
 
@@ -116,8 +116,8 @@ forge deploy -e development             # variables take effect on the next depl
 forge webtrigger                        # copy the github-webhook URL
 ```
 
-Optional variables: `CONFLUENCE_SPACE_KEY` (the space holding product requirements, see step 5) and
-`REQUIREMENTS_ROOT_PAGE_ID` (only that page and the pages under it), `IN_PROGRESS_STATUS`, `PROPOSED_STATUS`, `BLOCKED_STATUS`, `REJECTED_STATUS`, `ACCEPTED_STATUSES`,
+Optional variables: `CONFLUENCE_SPACE_KEYS` and `REQUIREMENTS_BY_REPO` (where product requirements live, see
+step 5), `IN_PROGRESS_STATUS`, `PROPOSED_STATUS`, `BLOCKED_STATUS`, `REJECTED_STATUS`, `ACCEPTED_STATUSES`,
 `IGNORED_BRANCH_PREFIXES`, `ISSUE_TYPE`, `LLM_MODEL`, `MERGE_METHOD` (`merge`, `squash` or `rebase`), `START_DATE_FIELD_NAME` (default `Start date`) or `START_DATE_FIELD_ID`
 (defaults are in `src/lib/config.js`).
 
@@ -180,15 +180,27 @@ optional in `manifest.yml`). Connecting it lets tickets relate changes to the te
 
 ```sh
 forge install -e development --site <site>.atlassian.net --product confluence   # connect the existing installation
-forge variables set -e development CONFLUENCE_SPACE_KEY <KEY>
-forge variables set -e development REQUIREMENTS_ROOT_PAGE_ID <page id>          # optional
+forge variables set -e development CONFLUENCE_SPACE_KEYS "PROD"                  # default spaces
+forge variables set -e development REQUIREMENTS_BY_REPO "ticker-tape=TT:10,DESIGN; mbad0la/Ship-and-Tell=SAT"
 forge deploy -e development
 ```
+
+**Which spaces a push reads** is decided from the GitHub event:
+
+1. **By repo.** `REQUIREMENTS_BY_REPO` maps a repo (`owner/repo` or just `repo`) to its spaces; repos that aren't
+   listed use `CONFLUENCE_SPACE_KEYS`. In both, `KEY:<page id>` limits a space to that page and the pages under it.
+   (The single-space `CONFLUENCE_SPACE_KEY` and `REQUIREMENTS_ROOT_PAGE_ID` still work.)
+2. **By relevance.** Within those spaces, pages sharing more words with the push (branch, PR title and description,
+   commit messages, changed file paths) go first, and the spaces take turns, so the prompt budget goes to the
+   related pages and no space crowds out another. This costs no extra Claude call.
+
+With requirements from more than one space, the ticket names the space next to each page, e.g.
+*Colour palette (Design)*. A space that can't be read is skipped with a warning.
 
 Scopes it adds: `read:space:confluence` (find the space), `read:page:confluence` (read the pages) and
 `write:comment:confluence` (comment when work is accepted). Adding them is a major version: upgrade the Jira
 installation (`forge install --upgrade`) as a site admin. Write requirements as ordinary pages; each page is
-read as plain text, up to 30 pages and about 40,000 characters in total.
+read as plain text, and the prompt takes up to 30 pages and about 40,000 characters in total, most related first.
 
 ## Development
 
@@ -214,6 +226,7 @@ The main flow is wired up from end to end. Open TODOs are marked in the code (`g
 - Detect drift (planned vs shipped) and show it on the panel
 - Better matching of existing tickets (Teamwork Graph)
 - Cache a summary of the requirements, refreshed when a page changes, instead of sending the pages on every push
+- Read the Jira project's linked Confluence spaces from Teamwork Graph instead of configuring them (needs the graph scopes and a user-context lookup)
 - Requirement coverage in the retro: accepted work that was covered by requirements vs not
 - Link from the commit status to a filtered Jira view; paginate sprint receipts
 - Atlassian MCP "draft a ticket at plan time" step (MCP bonus track)
