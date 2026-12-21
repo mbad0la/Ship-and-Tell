@@ -40,7 +40,18 @@ export const kgProbe = async ({ context }) => {
       roles: __type(name: "AtlassianUserPullRequestRole") { enumValues { name } }
     }`);
     const fields = res.data?.__schema?.queryType?.fields?.filter((field) => FIELDS.includes(field.name)) ?? null;
-    return { status: res.status, errors: res.errors, fields, roles: res.data?.roles ?? null };
+    const all = res.data?.__schema?.queryType?.fields ?? [];
+    // Every curated query on this site, and the full signature of any that could lead to
+    // Confluence pages (directly, or through a team, space or repository link).
+    const pageRelatedFields = all.filter((field) => /confluence|page|document|content|link/i.test(field.name));
+    return {
+      status: res.status,
+      errors: res.errors,
+      fields,
+      roles: res.data?.roles ?? null,
+      allFieldNames: all.map((field) => field.name),
+      pageRelatedFields,
+    };
   });
 
   // 2. Teams linked to this issue's space.
