@@ -27,7 +27,8 @@ from it, has exactly one ticket:**
    tickets, and tickets that existed before the branch, are never rewritten.
 
    **The Product view.** Every draft and refinement also relates the change to the team's broad product
-   requirements, read from Confluence spaces chosen per repo (see step 5). Requirements aren't specs of the change:
+   requirements, read from the Confluence spaces of the team that owns the Jira space (found through the Teamwork
+   Graph) and any spaces configured per repo (see step 5). Requirements aren't specs of the change:
    Claude works out how the change relates to them, in the same call that writes the ticket. The description
    reads Product first:
 
@@ -187,10 +188,16 @@ forge deploy -e development
 
 **Which spaces a push reads** is decided from the GitHub event:
 
-1. **By repo.** `REQUIREMENTS_BY_REPO` maps a repo (`owner/repo` or just `repo`) to its spaces; repos that aren't
+1. **By team, from the Teamwork Graph.** The app reads Atlassian's knowledge graph as the person who pushed: the Jira
+   space → the Atlassian team linked to it → that team's Confluence spaces. The pusher is matched by email (the push
+   event's pusher email, or the newest commit's author email), assuming their GitHub and Atlassian emails are the
+   same. To use it, link an Atlassian team to the Jira space and to its Confluence space (Teams → the team → add the
+   spaces), and have an org admin grant the app's graph permissions. If the pusher can't be matched or the graph
+   has nothing, only the configured spaces below are used.
+2. **By repo.** `REQUIREMENTS_BY_REPO` maps a repo (`owner/repo` or just `repo`) to its spaces; repos that aren't
    listed use `CONFLUENCE_SPACE_KEYS`. In both, `KEY:<page id>` limits a space to that page and the pages under it.
    (The single-space `CONFLUENCE_SPACE_KEY` and `REQUIREMENTS_ROOT_PAGE_ID` still work.)
-2. **By relevance.** Within those spaces, pages sharing more words with the push (branch, PR title and description,
+3. **By relevance.** Within those spaces, pages sharing more words with the push (branch, PR title and description,
    commit messages, changed file paths) go first, and the spaces take turns, so the prompt budget goes to the
    related pages and no space crowds out another. This costs no extra Claude call.
 
@@ -201,6 +208,12 @@ Scopes it adds: `read:space:confluence` (find the space), `read:page:confluence`
 `write:comment:confluence` (comment when work is accepted). Adding them is a major version: upgrade the Jira
 installation (`forge install --upgrade`) as a site admin. Write requirements as ordinary pages; each page is
 read as plain text, and the prompt takes up to 30 pages and about 40,000 characters in total, most related first.
+
+The Teamwork Graph adds `read:jira-user` (match the pusher's email) and the read-only graph scopes
+`read:graph:project:jira`, `read:graph:team:atlassian` and `read:graph:space:confluence`. These are declared with
+`allowImpersonation: true` because drafting runs in the background with no user and reads the graph as the pusher;
+an org admin grants them (admin.atlassian.com → Connected apps → Ship-and-Tell → Permissions). A missing graph
+permission gives empty results rather than an error, so the configured spaces are used instead.
 
 ## Development
 

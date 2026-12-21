@@ -53,6 +53,8 @@ export const githubWebhook = async (request) => {
       headSha: event.after,
       // The GitHub account that pushed; shown on the ticket because its reporter is the app.
       pushedBy: event.sender?.login,
+      // Matched to an Atlassian account so the Teamwork Graph can be read as the pusher (see graph.js).
+      pusherEmail: event.pusher?.email,
     });
     return { outputKey: 'accepted' };
   }

@@ -4,6 +4,8 @@ import {
 } from '../lib/jira';
 import { draftTicket, refineTicket } from '../lib/drafter';
 import { getRequirements } from '../lib/confluence';
+import { findAccountIdByEmail, teamConfluenceSpaces } from '../lib/graph';
+import { pickPusherEmail, chooseRequirementSpaces } from '../lib/graph-rules';
 import {
   buildDescriptionDoc, describeAsText, parseEngineering, spacesForRepo, orderRequirements, changeSignals,
 } from '../lib/product-rules';
@@ -27,8 +29,8 @@ import { workKey, getWork, saveWork } from '../lib/store';
  *
  * Events for one branch are processed one at a time (see the concurrency key in webhook.js).
  */
-export const processBranchWork = async (event) => {
-  const { kind, owner, repo, branch, baseBranch, headSha, pr, pushedBy } = event.body;
+export const processBranchWork = async (event, context) => {
+  const { kind, owner, repo, branch, baseBranch, headSha, pr, pushedBy, pusherEmail } = event.body;
   const key = workKey(owner, repo, branch);
   if (kind === 'evaluate') return reEvaluate(key, headSha);
   const record = { owner, repo, branch, pr: null, ...(await getWork(key)), baseBranch, headSha };
@@ -48,11 +50,12 @@ export const processBranchWork = async (event) => {
   const work = { branch, title: record.pr?.title, body: pr?.body };
 
   if (commits.length > 0) {
-    // The team's product requirements, for the ticket's Product view: the spaces mapped to this
-    // repo (or the defaults), with the pages most related to this push first, so they're the
-    // ones that fit in the prompt. None configured, or Confluence unreachable: the ticket is
-    // still written, without requirement tags.
-    const spaces = spacesForRepo({ owner, repo }, config.requirementSpaces());
+    // The team's product requirements, for the ticket's Product view: the Confluence spaces of the
+    // team that owns this Jira space (from the Teamwork Graph), then the spaces mapped to this repo
+    // (or the defaults), with the pages most related to this push first, so they're the ones that
+    // fit in the prompt. None found, or Confluence unreachable: the ticket is still written,
+    // without requirement tags.
+    const spaces = await requirementSpaces({ owner, repo, pusherEmail, commits, installContext: context?.installContext });
     const requirements = orderRequirements((await getRequirements(spaces)) || [], changeSignals({ work, commits, files }));
     if (!record.issueKey) {
       await start(key, record, { work, commits, files, requirements });
@@ -68,6 +71,24 @@ export const processBranchWork = async (event) => {
   await saveWork(key, record);
   if (kind === 'pr-raised' && record.issueKey) await propose(record);
   await refreshGate(record);
+};
+
+/**
+ * Where to read product requirements from for this push. The Teamwork Graph is asked, as the
+ * pusher, for the Confluence spaces of the team that owns the Jira space; spaces configured for
+ * the repo are added after them. If the pusher can't be matched to an Atlassian account, or the
+ * graph has nothing, the configured spaces are used alone.
+ */
+const requirementSpaces = async ({ owner, repo, pusherEmail, commits, installContext }) => {
+  const configured = spacesForRepo({ owner, repo }, config.requirementSpaces());
+  const email = pickPusherEmail({ pusherEmail, commits });
+  const accountId = email ? await findAccountIdByEmail(email) : null;
+  const graphSpaces = accountId ? await teamConfluenceSpaces(accountId, installContext) : null;
+  const { spaces, source } = chooseRequirementSpaces({ graphSpaces, configured });
+  // Log the decision, never the email: logs are visible to every app contributor.
+  console.log(`Requirement spaces for ${owner}/${repo} from ${source}: ${spaces.map((space) => space.key).join(', ') || 'none'}` +
+    (accountId ? '' : email ? ' (pusher email has no Atlassian account)' : ' (no usable pusher email)'));
+  return spaces;
 };
 
 /**
