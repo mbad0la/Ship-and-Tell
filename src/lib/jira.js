@@ -59,6 +59,16 @@ export const getIssueSummary = async (issueKey) => {
   return issue ? issue.fields.summary : null;
 };
 
+/** The ticket's assignee's account id, or null when it's unassigned (or missing). */
+export const getAssigneeId = async (issueKey) => {
+  const issue = await jira(route`/rest/api/3/issue/${issueKey}?fields=assignee`);
+  return issue?.fields?.assignee?.accountId || null;
+};
+
+/** Assign the ticket. Jira refuses accounts that can't be assigned issues in the project. */
+export const assignIssue = (issueKey, accountId) =>
+  jira(route`/rest/api/3/issue/${issueKey}/assignee`, { method: 'PUT', body: JSON.stringify({ accountId }) });
+
 /** Rewrite a ticket's summary and description (plain text or ADF), while it's still Proposed. */
 export const updateIssueText = async (issueKey, { summary, description }) => {
   await jira(route`/rest/api/3/issue/${issueKey}`, {

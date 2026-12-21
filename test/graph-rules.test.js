@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   pickPusherEmail, pickAccountId, teamIdsFrom, confluenceSpacesFrom, chooseRequirementSpaces, isRetryableGraphError,
+  relatedPages, accountIdsFrom, rankAssignee, assignmentComment,
 } from '../src/lib/graph-rules.js';
 
 const commit = (email) => ({ commit: { author: { email } } });
@@ -71,4 +72,47 @@ test('isRetryableGraphError reads the graph error extension', () => {
   assert.equal(isRetryableGraphError([{ extensions: { code: 'PERMISSION_RATE_LIMITED', retryable: true } }]), true);
   assert.equal(isRetryableGraphError([{ extensions: { classification: 'DataFetchingException' } }]), false);
   assert.equal(isRetryableGraphError(null), false);
+});
+
+test('relatedPages takes related pages, then behaviour pages, once each', () => {
+  const product = {
+    related: [{ id: '1', title: 'Gate' }],
+    behaviours: [{ text: 'a', requirement: { id: '2', title: 'Receipts' } }, { text: 'b', requirement: { id: '1', title: 'Gate' } }, { text: 'c', requirement: null }],
+  };
+  assert.deepEqual(relatedPages(product), [{ id: '1', title: 'Gate' }, { id: '2', title: 'Receipts' }]);
+  assert.deepEqual(relatedPages(undefined), []);
+});
+
+test('accountIdsFrom reads user connections, skipping nulls and duplicates', () => {
+  const data = { atlassianTeamMembers: { edges: [{ node: { accountId: 'm' } }, null, { node: { accountId: 'p' } }, { node: { accountId: 'm' } }] } };
+  assert.deepEqual(accountIdsFrom(data, 'atlassianTeamMembers'), ['m', 'p']);
+  assert.deepEqual(accountIdsFrom(null, 'confluencePageOwners'), []);
+});
+
+test('rankAssignee prefers page owners over contributors, among team members only', () => {
+  const result = rankAssignee({
+    members: ['mayank', 'prakhar'],
+    pusher: 'prakhar',
+    pages: [
+      { id: '1', title: 'Gate', owners: ['mayank', 'outsider'], contributors: ['prakhar', 'mayank'] },
+      { id: '2', title: 'Receipts', owners: [], contributors: ['outsider'] },
+    ],
+  });
+  assert.deepEqual(result, { accountId: 'mayank', owned: ['Gate'], contributed: [], basis: 'pages' });
+});
+
+test('rankAssignee breaks ties in favour of the pusher', () => {
+  const pages = [{ id: '1', title: 'Gate', owners: [], contributors: ['mayank', 'prakhar'] }];
+  assert.equal(rankAssignee({ members: ['mayank', 'prakhar'], pusher: 'prakhar', pages }).accountId, 'prakhar');
+  assert.equal(rankAssignee({ members: ['mayank', 'prakhar'], pusher: null, pages }).accountId, 'mayank');
+});
+
+test('rankAssignee falls back to the pusher, or nobody', () => {
+  assert.deepEqual(rankAssignee({ members: ['mayank'], pusher: 'prakhar', pages: [] }), { accountId: 'prakhar', owned: [], contributed: [], basis: 'pusher' });
+  assert.equal(rankAssignee({ members: [], pusher: null, pages: [] }), null);
+});
+
+test('assignmentComment explains the choice', () => {
+  assert.match(assignmentComment({ owned: ['Gate'], contributed: ['Receipts'], basis: 'pages' }), /owns Gate and contributes to Receipts/);
+  assert.match(assignmentComment({ basis: 'pusher' }), /person who pushed/);
 });

@@ -148,6 +148,11 @@ permissions:
       allowImpersonation: true
     read:graph:space:confluence:
       allowImpersonation: true
+    # Suggested assignee: the team's members, and who owns or edits the related requirement pages.
+    read:graph:user:atlassian:
+      allowImpersonation: true
+    read:graph:page:confluence:
+      allowImpersonation: true
   external:
     fetch:
       backend:

@@ -90,3 +90,78 @@ export const chooseRequirementSpaces = ({ graphSpaces, configured = [] }) => {
 
 /** Did the graph say the failure is temporary (e.g. PERMISSION_RATE_LIMITED)? */
 export const isRetryableGraphError = (errors) => (errors || []).some((error) => error?.extensions?.retryable === true);
+
+/**
+ * The requirement pages a drafted ticket relates to: its "related" pages and the pages its
+ * behaviours serve, once each, in that order.
+ *
+ * @param {{ related?: { id: string, title?: string }[], behaviours?: { requirement?: { id: string, title?: string } | null }[] }} product
+ * @returns {{ id: string, title?: string }[]}
+ */
+export const relatedPages = (product) => {
+  const pages = new Map();
+  for (const page of product?.related || []) if (page?.id && !pages.has(page.id)) pages.set(page.id, { id: page.id, title: page.title });
+  for (const behaviour of product?.behaviours || []) {
+    const page = behaviour?.requirement;
+    if (page?.id && !pages.has(page.id)) pages.set(page.id, { id: page.id, title: page.title });
+  }
+  return [...pages.values()];
+};
+
+/**
+ * Account ids from a user connection (`atlassianTeamMembers`, `confluencePageOwners`,
+ * `confluencePageContributors`), skipping null nodes and duplicates.
+ */
+export const accountIdsFrom = (data, field) => [
+  ...new Set((data?.[field]?.edges || []).map((edge) => edge?.node?.accountId).filter(Boolean)),
+];
+
+/**
+ * Who should pick up the ticket: the team member most involved with the requirement pages the
+ * change relates to. Owning a page counts 2, contributing to one counts 1; only the team's
+ * members are considered. Ties go to the pusher, then to whoever was listed first.
+ * With no one involved, the pusher is suggested if they could be matched to an account.
+ *
+ * @param {{ members: string[], pages: { id: string, title?: string, owners: string[], contributors: string[] }[], pusher?: string | null }} args
+ * @returns {{ accountId: string, owned: string[], contributed: string[], basis: 'pages' | 'pusher' } | null}
+ *   `owned` / `contributed` are the titles of the pages behind the choice.
+ */
+export const rankAssignee = ({ members = [], pages = [], pusher = null }) => {
+  const scores = new Map();
+  const score = (accountId) => {
+    if (!scores.has(accountId)) scores.set(accountId, { accountId, points: 0, owned: [], contributed: [] });
+    return scores.get(accountId);
+  };
+  for (const page of pages) {
+    const title = page.title || page.id;
+    for (const accountId of page.owners || []) {
+      if (!members.includes(accountId)) continue;
+      const entry = score(accountId);
+      entry.points += 2;
+      entry.owned.push(title);
+    }
+    for (const accountId of page.contributors || []) {
+      if (!members.includes(accountId) || (page.owners || []).includes(accountId)) continue;
+      const entry = score(accountId);
+      entry.points += 1;
+      entry.contributed.push(title);
+    }
+  }
+  const ranked = [...scores.values()].sort((a, b) =>
+    b.points - a.points || (b.accountId === pusher) - (a.accountId === pusher) || members.indexOf(a.accountId) - members.indexOf(b.accountId));
+  if (ranked.length > 0) {
+    const { accountId, owned, contributed } = ranked[0];
+    return { accountId, owned, contributed, basis: 'pages' };
+  }
+  return pusher ? { accountId: pusher, owned: [], contributed: [], basis: 'pusher' } : null;
+};
+
+/** The ticket comment explaining an assignment made from the graph. */
+export const assignmentComment = ({ owned = [], contributed = [], basis }) => {
+  if (basis === 'pusher') return 'Ship-and-Tell assigned this ticket to the person who pushed the work: no one on the team owns or edits the requirement pages it relates to.';
+  const parts = [
+    owned.length > 0 ? `owns ${owned.join(', ')}` : null,
+    contributed.length > 0 ? `contributes to ${contributed.join(', ')}` : null,
+  ].filter(Boolean);
+  return `Ship-and-Tell assigned this ticket from the Teamwork Graph: on the team that owns this space, the assignee ${parts.join(' and ')}, the requirement pages this work relates to.`;
+};

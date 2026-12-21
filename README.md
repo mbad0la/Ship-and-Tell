@@ -209,8 +209,14 @@ Scopes it adds: `read:space:confluence` (find the space), `read:page:confluence`
 installation (`forge install --upgrade`) as a site admin. Write requirements as ordinary pages; each page is
 read as plain text, and the prompt takes up to 30 pages and about 40,000 characters in total, most related first.
 
+**Suggested assignee.** When a ticket is first drafted and has no assignee, the app reads the team's members and,
+for each requirement page the ticket relates to, its owners and contributors. The member most involved is assigned
+(owning a page counts 2, contributing 1; ties go to the pusher), with a comment saying why. If no member is involved,
+the pusher is assigned. Tickets that already have an assignee are left alone.
+
 The Teamwork Graph adds `read:jira-user` (match the pusher's email) and the read-only graph scopes
-`read:graph:project:jira`, `read:graph:team:atlassian` and `read:graph:space:confluence`. These are declared with
+`read:graph:project:jira`, `read:graph:team:atlassian`, `read:graph:space:confluence`, `read:graph:user:atlassian`
+and `read:graph:page:confluence`. These are declared with
 `allowImpersonation: true` because drafting runs in the background with no user and reads the graph as the pusher;
 an org admin grants them (admin.atlassian.com → Connected apps → Ship-and-Tell → Permissions). A missing graph
 permission gives empty results rather than an error, so the configured spaces are used instead.
