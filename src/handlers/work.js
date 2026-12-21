@@ -3,6 +3,10 @@ import {
   createIssue, findCandidateIssues, getIssueSummary, getStatusInfo, updateIssueText, addComment, transitionTo, updateReceipt, upsertRemoteLink, setStartDateIfEmpty,
 } from '../lib/jira';
 import { draftTicket, refineTicket } from '../lib/drafter';
+import { getRequirements } from '../lib/confluence';
+import {
+  buildDescriptionDoc, describeAsText, parseEngineering, spacesForRepo, orderRequirements, changeSignals,
+} from '../lib/product-rules';
 import { findIssueKey } from '../lib/draft-parse';
 import { shouldStart, canRewrite, buildPrRemoteLink, addPusher, buildSourceFooter, toJiraDate } from '../lib/work-rules';
 import { decideReadyMove, isAccepted } from '../lib/review-rules';
@@ -44,10 +48,16 @@ export const processBranchWork = async (event) => {
   const work = { branch, title: record.pr?.title, body: pr?.body };
 
   if (commits.length > 0) {
+    // The team's product requirements, for the ticket's Product view: the spaces mapped to this
+    // repo (or the defaults), with the pages most related to this push first, so they're the
+    // ones that fit in the prompt. None configured, or Confluence unreachable: the ticket is
+    // still written, without requirement tags.
+    const spaces = spacesForRepo({ owner, repo }, config.requirementSpaces());
+    const requirements = orderRequirements((await getRequirements(spaces)) || [], changeSignals({ work, commits, files }));
     if (!record.issueKey) {
-      await start(key, record, { work, commits, files });
+      await start(key, record, { work, commits, files, requirements });
     } else if (kind === 'push') {
-      await refine(record, { work, commits, files, newPusher });
+      await refine(record, { work, commits, files, newPusher, requirements });
     }
   } else {
     console.log(`${key} has no commits ahead of ${baseBranch}; nothing to draft or refine`);
@@ -66,7 +76,7 @@ export const processBranchWork = async (event) => {
  *  2. Otherwise Claude links one clearly matching open ticket, or a new ticket is created.
  * Either way the ticket ends up In Progress.
  */
-const start = async (key, record, { work, commits, files }) => {
+const start = async (key, record, { work, commits, files, requirements }) => {
   const explicitKey = findIssueKey([record.branch, record.pr?.title], config.projectKey());
   const explicitSummary = explicitKey ? await getIssueSummary(explicitKey) : null;
 
@@ -75,7 +85,7 @@ const start = async (key, record, { work, commits, files }) => {
     ticket = { action: 'link', existingKey: explicitKey, summary: explicitSummary };
   } else {
     const candidates = await findCandidateIssues(`${record.pr?.title || ''} ${commits.map((c) => c.commit.message.split('\n')[0]).join(' ')}`);
-    const { ticket: drafted, usage } = await draftTicket({ work, commits, files, candidates, fallbackSummary: record.pr?.title || humanise(record.branch) });
+    const { ticket: drafted, usage } = await draftTicket({ work, commits, files, candidates, requirements, fallbackSummary: record.pr?.title || humanise(record.branch) });
     record.drafterUsage = addUsage(record.drafterUsage, usage);
     ticket = drafted.action === 'link'
       ? { ...drafted, summary: candidates.find((c) => c.key === drafted.existingKey)?.summary }
@@ -84,10 +94,15 @@ const start = async (key, record, { work, commits, files }) => {
 
   const createdByApp = ticket.action === 'create';
   record.issueKey = createdByApp
-    ? await createIssue({ summary: ticket.summary, description: withSource(ticket.description, record), epicKey: ticket.epicKey })
+    ? await createIssue({ summary: ticket.summary, description: describeTicket(ticket, record), epicKey: ticket.epicKey })
     : ticket.existingKey;
   // What the ticket says, so refinement can update it without parsing Jira's rich text.
-  record.issue = { createdByApp, summary: ticket.summary || null, description: createdByApp ? ticket.description : null };
+  record.issue = {
+    createdByApp,
+    summary: ticket.summary || null,
+    product: createdByApp ? ticket.product : null,
+    engineering: createdByApp ? ticket.engineering : null,
+  };
 
   // Save the branch → ticket link immediately. If a later step fails and the queue retries,
   // the retry sees the ticket and refines it instead of creating a duplicate.
@@ -103,56 +118,73 @@ const start = async (key, record, { work, commits, files }) => {
     pr: record.pr,
     origin: createdByApp ? 'emergent' : 'planned',
     planned: createdByApp ? null : 'Existing ticket linked by Ship-and-Tell',
-    shipped: ticket.description || null,
+    shipped: createdByApp ? describeAsText(ticket.product, ticket.engineering) || null : null,
+    product: record.issue.product,
     commitShas: record.commitShas,
   });
 };
 
 /**
- * Later push: refresh the ticket so it describes everything on the branch.
+ * Later push: refresh the ticket so it describes everything on the branch, Product view included.
  *
  * Ticket text belongs to the PM once they've acted on it, so:
  * - created by Ship-and-Tell, still In Progress or Proposed → summary and description rewritten
  * - already Accepted (or later)                              → fields kept, comment added
  * - Rejected, or a ticket that existed before the branch     → never rewritten
- * The receipt is updated in every case.
+ * The receipt is updated in every case. A linked ticket's description is never rewritten, but its
+ * Product view is still kept current until a PM decides, for the requirements write-back.
  */
-const refine = async (record, { work, commits, files, newPusher }) => {
+const refine = async (record, { work, commits, files, newPusher, requirements }) => {
   const names = statusNames();
   const status = await getStatusInfo(record.issueKey);
+  // Records from before the Product view kept a single description string.
+  const current = {
+    summary: record.issue.summary || null,
+    product: record.issue.product || null,
+    engineering: record.issue.engineering || parseEngineering(record.issue.description),
+  };
 
   const { refined, usage } = await refineTicket({
     work,
     commits,
     files,
-    ticket: { key: record.issueKey, summary: record.issue.summary || '', description: record.issue.description || '' },
+    requirements,
+    ticket: { key: record.issueKey, summary: current.summary || '', product: current.product, engineering: current.engineering },
   });
   record.drafterUsage = addUsage(record.drafterUsage, usage);
 
+  const next = {
+    summary: refined.summary || current.summary,
+    product: refined.product || current.product,
+    engineering: refined.engineering || current.engineering,
+  };
   const textChanged =
-    (refined.summary && refined.summary !== record.issue.summary) ||
-    (refined.description && refined.description !== record.issue.description);
+    next.summary !== current.summary ||
+    JSON.stringify(next.product) !== JSON.stringify(current.product) ||
+    JSON.stringify(next.engineering) !== JSON.stringify(record.issue.engineering ?? null);
   const rejected = status?.name?.toLowerCase() === names.rejected.toLowerCase();
+  const decided = rejected || isAccepted(status?.name, names);
 
   // A new pusher alone is worth a rewrite (the footer lists everyone who pushed), but not a
   // "scope changed" comment on an accepted ticket: the scope didn't change.
   if ((textChanged || newPusher) && record.issue.createdByApp && !rejected) {
     if (canRewrite({ createdByApp: true, status: status?.name, statusCategoryKey: status?.categoryKey }, names)) {
-      await updateIssueText(record.issueKey, {
-        summary: refined.summary,
-        description: withSource(refined.description || record.issue.description, record),
-      });
-      record.issue.summary = refined.summary || record.issue.summary;
-      record.issue.description = refined.description || record.issue.description;
+      await updateIssueText(record.issueKey, { summary: next.summary, description: describeTicket(next, record) });
+      record.issue = { ...record.issue, ...next };
     } else if (textChanged) {
       // Accepted already: tell the PM what changed instead of silently rewriting what they approved.
-      await addComment(record.issueKey, `Ship-and-Tell: scope changed after new commits (up to ${record.headSha.slice(0, 7)}).\n${refined.description || refined.summary}`);
+      await addComment(record.issueKey, `Ship-and-Tell: scope changed after new commits (up to ${record.headSha.slice(0, 7)}).\n${describeAsText(next.product, next.engineering) || next.summary}`);
       // TODO: decide with the team whether a big scope change should send the ticket back to Proposed.
     }
   }
 
+  // Keep a linked ticket's Product view current too (its description is left alone), until a PM
+  // has decided: what was accepted is what gets written back to the requirements.
+  if (!record.issue.createdByApp && !decided) record.issue.product = next.product;
+
   await updateReceipt(record.issueKey, {
-    shipped: refined.description || record.issue.description || null,
+    shipped: describeAsText(next.product, next.engineering) || null,
+    product: record.issue.product,
     commitShas: record.commitShas,
     refinedAt: new Date().toISOString(),
     refinedAtSha: record.headSha,
@@ -250,8 +282,9 @@ const moveTo = async (issueKey, statusName) => {
   if (!moved) console.warn(`No transition to "${statusName}" available for ${issueKey}; check the project workflow`);
 };
 
-/** Append where the work lives and who pushed it (see buildSourceFooter). */
-const withSource = (description = '', record) => `${description}\n\n${buildSourceFooter(record)}`;
+/** The ticket description: Product, Engineering, then where the work lives and who pushed it. */
+const describeTicket = ({ product, engineering }, record) =>
+  buildDescriptionDoc({ product, engineering, footer: buildSourceFooter(record) });
 
 /** "feature/fix-login_redirect" → "fix login redirect", used if the model gives no summary. */
 const humanise = (branch) => branch.split('/').pop().replace(/[-_]+/g, ' ').trim() || branch;

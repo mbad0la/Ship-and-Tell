@@ -59,6 +59,19 @@ const App = () => {
         {/* TODO: highlight drift when planned and shipped diverge. */}
       </Stack>
 
+      {receipt.product?.related?.length > 0 && (
+        <Stack space="space.050">
+          <Heading size="xsmall">Related requirements</Heading>
+          {/* The Confluence pages Claude related this work to; they get a comment when it's accepted. */}
+          {receipt.product.related.map((page) => (
+            <Text key={page.id}>
+              <Link href={page.url} openNewTab>{page.title}</Link>
+              {page.relation ? `: ${page.relation}` : ''}
+            </Text>
+          ))}
+        </Stack>
+      )}
+
       <Stack space="space.050">
         <Heading size="xsmall">AI usage</Heading>
         <Usage usage={receipt.usage} />

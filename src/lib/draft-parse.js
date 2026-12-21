@@ -1,3 +1,5 @@
+import { parseProduct, parseEngineering } from './product-rules.js';
+
 /**
  * Pure helpers for the ticket drafter: build the prompts and validate the model's replies.
  * Every branch (and so every PR) has exactly one ticket.
@@ -36,11 +38,15 @@ const describeChanges = ({ work, commits, files }) => ({
   })),
 });
 
-export const buildDraftPrompt = ({ work, commits, files, candidates }) =>
-  JSON.stringify({ ...describeChanges({ work, commits, files }), candidateTickets: candidates });
+/**
+ * @param {{ id: string, title: string, text: string }[]} [requirements] The team's product
+ *   requirements (see buildRequirementsContext); empty when none are configured.
+ */
+export const buildDraftPrompt = ({ work, commits, files, candidates, requirements = [] }) =>
+  JSON.stringify({ ...describeChanges({ work, commits, files }), candidateTickets: candidates, requirements });
 
-export const buildRefinePrompt = ({ work, commits, files, ticket }) =>
-  JSON.stringify({ ...describeChanges({ work, commits, files }), ticket });
+export const buildRefinePrompt = ({ work, commits, files, ticket, requirements = [] }) =>
+  JSON.stringify({ ...describeChanges({ work, commits, files }), ticket, requirements });
 
 /** Pull the first JSON object out of the model's reply (tolerates code fences). */
 const extractJson = (text) => JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1));
@@ -48,9 +54,10 @@ const extractJson = (text) => JSON.parse(text.slice(text.indexOf('{'), text.last
 /**
  * Validate the drafter's single ticket. An unknown key can't be linked (it may be invented),
  * so it becomes a new ticket, falling back to `fallbackSummary` if the model gave none.
- * @returns {{ action: 'link'|'create', existingKey?: string, summary?: string, description?: string, epicKey?: string }}
+ * The Product view is checked against the requirement pages that were sent (see parseProduct).
+ * @returns {{ action: 'link'|'create', existingKey?: string, summary?: string, product?: object, engineering?: string[], epicKey?: string }}
  */
-export const parseDraft = (text, candidateKeys, fallbackSummary) => {
+export const parseDraft = (text, candidateKeys, fallbackSummary, pages = []) => {
   const ticket = extractJson(text).ticket || {};
   if (ticket.action === 'link' && candidateKeys.includes(ticket.existingKey)) {
     return { action: 'link', existingKey: ticket.existingKey };
@@ -58,13 +65,23 @@ export const parseDraft = (text, candidateKeys, fallbackSummary) => {
   return {
     action: 'create',
     summary: ticket.summary || fallbackSummary,
-    description: ticket.description || '',
+    product: parseProduct(ticket.product, pages),
+    // Older replies (and prompts) used a single "description" string.
+    engineering: parseEngineering(ticket.engineering ?? ticket.description),
     epicKey: candidateKeys.includes(ticket.epicKey) ? ticket.epicKey : null,
   };
 };
 
-/** Validate a refinement: just the refreshed summary and description (either may be missing). */
-export const parseRefinement = (text) => {
-  const { summary, description } = extractJson(text).ticket || {};
-  return { summary: summary || null, description: description || null };
+/**
+ * Validate a refinement. Anything missing is null, meaning "keep what the ticket has":
+ * summary, Product view and Engineering are refreshed independently.
+ */
+export const parseRefinement = (text, pages = []) => {
+  const ticket = extractJson(text).ticket || {};
+  const engineering = parseEngineering(ticket.engineering ?? ticket.description);
+  return {
+    summary: ticket.summary || null,
+    product: ticket.product ? parseProduct(ticket.product, pages) : null,
+    engineering: engineering.length ? engineering : null,
+  };
 };

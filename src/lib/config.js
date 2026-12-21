@@ -7,6 +7,8 @@
  *   forge variables set -e development --encrypt GITHUB_WEBHOOK_SECRET
  *   forge variables set -e development JIRA_PROJECT_KEY SHIP
  */
+import { parseSpaceList, parseRepoSpaces } from './product-rules';
+
 const list = (value, fallback) =>
   (value || fallback)
     .split(',')
@@ -39,6 +41,22 @@ export const config = {
   // Branches that never get a ticket (bots, release tooling). Comma-separated prefixes.
   ignoredBranchPrefixes: () => list(process.env.IGNORED_BRANCH_PREFIXES, 'dependabot/,renovate/'),
 
+  // Confluence spaces holding the team's broad product requirements. Claude relates each change to
+  // them in the ticket's Product section. Unset: tickets are written without requirement tags.
+  //   CONFLUENCE_SPACE_KEYS  default spaces, comma-separated; "KEY:<page id>" limits a space to
+  //                          that page and the pages under it, e.g. "TT,DESIGN:240"
+  //   REQUIREMENTS_BY_REPO   spaces per repo, overriding the defaults for that repo, e.g.
+  //                          "ticker-tape=TT,DESIGN:240; mbad0la/Ship-and-Tell=SAT"
+  // The single-space CONFLUENCE_SPACE_KEY (+ REQUIREMENTS_ROOT_PAGE_ID) still works.
+  requirementSpaces: () => ({
+    defaults: parseSpaceList(
+      process.env.CONFLUENCE_SPACE_KEYS ||
+        (process.env.CONFLUENCE_SPACE_KEY
+          ? `${process.env.CONFLUENCE_SPACE_KEY}${process.env.REQUIREMENTS_ROOT_PAGE_ID ? `:${process.env.REQUIREMENTS_ROOT_PAGE_ID}` : ''}`
+          : ''),
+    ),
+    byRepo: parseRepoSpaces(process.env.REQUIREMENTS_BY_REPO),
+  }),
   // Model used to draft tickets. Forge LLMs lists the supported IDs.
   llmModel: () => process.env.LLM_MODEL || 'claude-sonnet-5-5',
 };
