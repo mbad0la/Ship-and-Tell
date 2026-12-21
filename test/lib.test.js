@@ -498,3 +498,13 @@ test('several spaces: the space is sent to Claude and named on the ticket', () =
   assert.equal(single.labelSpaces, undefined);
   assert.ok(buildDescriptionDoc({ product: { ...single, userImpact: 'x' } }).content.map(textOf).includes('Theming'));
 });
+
+test('product view: long lines are cut at a word, never mid-word', () => {
+  const long = 'When a trader clicks the theme button in the header, the whole app switches between the light and the dark theme, and every chart, table and badge follows along immediately';
+  const [behaviour] = parseProduct({ behaviours: [{ text: long, requirementId: null }] }, []).behaviours;
+  assert.ok(behaviour.text.length <= 160, behaviour.text.length);
+  assert.match(behaviour.text, /\w…$/); // ends on a whole word, then the ellipsis
+  assert.ok(long.startsWith(behaviour.text.slice(0, -1)));
+  // Short lines and odd whitespace are just tidied.
+  assert.equal(parseProduct({ userImpact: '  Two\n  lines  ' }, []).userImpact, 'Two lines');
+});

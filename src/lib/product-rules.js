@@ -27,7 +27,9 @@ export const LIMITS = {
   related: 3,
   risks: 3,
   engineering: 5,
-  lineChars: 300,
+  // Behaviours are scanned, not read: one short line each. Other lines can say a little more.
+  behaviourChars: 160,
+  lineChars: 240,
 };
 
 const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
@@ -190,7 +192,18 @@ export const buildRequirementsContext = (pages, limits = LIMITS) => {
   return context;
 };
 
-const clean = (value, max = LIMITS.lineChars) => (typeof value === 'string' ? value.trim().slice(0, max) : '');
+/**
+ * Trim a line to `max` characters. A line that's too long is cut at the last word boundary and
+ * ends with "…", so the ticket never shows half a word.
+ */
+const clean = (value, max = LIMITS.lineChars) => {
+  if (typeof value !== 'string') return '';
+  const line = value.trim().replace(/\s+/g, ' ');
+  if (line.length <= max) return line;
+  const cut = line.slice(0, max - 1);
+  const space = cut.lastIndexOf(' ');
+  return `${(space > max / 2 ? cut.slice(0, space) : cut).replace(/[\s,;:.]+$/, '')}…`;
+};
 const cleanList = (values, max) =>
   (Array.isArray(values) ? values : []).map((value) => clean(value)).filter(Boolean).slice(0, max);
 
@@ -216,7 +229,7 @@ export const parseProduct = (raw, pages = []) => {
   const behaviours = (Array.isArray(product.behaviours) ? product.behaviours : [])
     .map((item) => (typeof item === 'string' ? { text: item } : item || {}))
     .map((item) => {
-      const text = clean(item.text);
+      const text = clean(item.text, LIMITS.behaviourChars);
       if (!text) return null;
       if (!haveRequirements) return { text };
       if (item.requirementId === null || item.requirementId === undefined || item.requirementId === '') {
