@@ -134,23 +134,31 @@ resources:
 
 permissions:
   scopes:
-    - read:jira-work
-    - write:jira-work
-    - storage:app
+    read:jira-work: {}
+    write:jira-work: {}
+    storage:app: {}
     # Product requirements in Confluence: find the space, read its pages, and comment on the
     # pages that accepted work relates to.
-    - read:space:confluence
-    - read:page:confluence
-    - write:comment:confluence
+    read:space:confluence: {}
+    read:page:confluence: {}
+    write:comment:confluence: {}
     # Teamwork Graph (read-only, granted by an org admin). Spike: see src/handlers/kg-probe.js.
-    - read:graph:project:jira
-    - read:graph:issue:jira
-    - read:graph:team:atlassian
-    - read:graph:user:atlassian
-    - read:graph:pull-request:external
-    - read:graph:repository:external
-    - read:graph:page:confluence
-    - read:graph:space:confluence
+    read:graph:project:jira:
+      allowImpersonation: true
+    read:graph:issue:jira:
+      allowImpersonation: true
+    read:graph:team:atlassian:
+      allowImpersonation: true
+    read:graph:user:atlassian:
+      allowImpersonation: true
+    read:graph:pull-request:external:
+      allowImpersonation: true
+    read:graph:repository:external:
+      allowImpersonation: true
+    read:graph:page:confluence:
+      allowImpersonation: true
+    read:graph:space:confluence:
+      allowImpersonation: true
   external:
     fetch:
       backend:
