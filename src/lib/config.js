@@ -39,6 +39,11 @@ export const config = {
   // Branches that never get a ticket (bots, release tooling). Comma-separated prefixes.
   ignoredBranchPrefixes: () => list(process.env.IGNORED_BRANCH_PREFIXES, 'dependabot/,renovate/'),
 
+  // Confluence space holding the team's broad product requirements. Claude relates each change to
+  // them in the ticket's Product section. Unset: tickets are written without requirement tags.
+  confluenceSpaceKey: () => process.env.CONFLUENCE_SPACE_KEY,
+  // Optional: only this page and the pages under it hold requirements (default: the whole space).
+  requirementsRootPageId: () => process.env.REQUIREMENTS_ROOT_PAGE_ID,
   // Model used to draft tickets. Forge LLMs lists the supported IDs.
   llmModel: () => process.env.LLM_MODEL || 'claude-sonnet-5-5',
 };

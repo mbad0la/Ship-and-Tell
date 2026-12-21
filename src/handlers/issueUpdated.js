@@ -1,7 +1,11 @@
 import { refreshGate } from '../lib/gate';
 import { shouldCloseOnReject, shouldMergeOnAccept, REJECTED_PR_COMMENT } from '../lib/gate-rules';
 import { closePr, commentOnPr } from '../lib/github';
-import { addComment } from '../lib/jira';
+import { addComment, getStatusInfo } from '../lib/jira';
+import { addPageComment } from '../lib/confluence';
+import { buildRequirementComment, jiraIssueUrl, pagesToComment } from '../lib/product-rules';
+import { isAccepted } from '../lib/review-rules';
+import { statusNames } from '../lib/config';
 import { checkReadiness, mergeAccepted } from '../lib/readiness';
 import { getWork, getWorkKeysForIssue, saveWork } from '../lib/store';
 
@@ -11,13 +15,17 @@ import { getWork, getWorkKeysForIssue, saveWork } from '../lib/store';
  * button green without anyone re-running a check.
  *
  * An accepted ticket merges its PR (if CI is still green and no changes are requested); a
- * rejected ticket closes its PR, with a neutral comment so the author is notified.
+ * rejected ticket closes its PR, with a neutral comment so the author is notified. Accepting also
+ * comments on the product requirement pages the work relates to (see commentOnRequirements).
  */
 export const issueUpdated = async (event) => {
   const statusChanged = event.changelog?.items?.some((item) => item.fieldId === 'status' || item.field === 'status');
   if (!statusChanged) return;
 
-  for (const key of await getWorkKeysForIssue(event.issue.key)) {
+  const keys = await getWorkKeysForIssue(event.issue.key);
+  if (keys.length === 0) return;
+  const accepted = isAccepted((await getStatusInfo(event.issue.key))?.name, statusNames());
+  for (const key of keys) {
     const record = await getWork(key);
     // Stale index entries are ignored; refreshGate skips branches without an open PR.
     if (!record || record.issueKey !== event.issue.key) continue;
@@ -25,6 +33,41 @@ export const issueUpdated = async (event) => {
     if (decision) console.log(`Gate for ${key} is now ${decision.state} after ${event.issue.key} changed status`);
     if (shouldCloseOnReject(decision, record)) await closeRejectedPr(key, record);
     if (shouldMergeOnAccept(decision, record)) await mergeAcceptedPr(key, record);
+    if (accepted) await commentOnRequirements(key);
+  }
+};
+
+/**
+ * The flywheel's return half: accepted work is recorded on the requirement pages it relates to,
+ * so the requirements build up a history of what was actually delivered against them.
+ *
+ * Each page gets one comment per branch, even if the ticket is moved out of Accepted and back.
+ * A Confluence failure (e.g. the app isn't connected to Confluence) is logged and skipped: it
+ * must never get in the way of the merge.
+ */
+const commentOnRequirements = async (key) => {
+  // Read the record again: merging (above) may have just saved it.
+  const record = await getWork(key);
+  const pages = pagesToComment(record?.issue?.product?.related, record?.requirementComments);
+  if (!pages.length) return;
+
+  const commented = [...(record.requirementComments || [])];
+  for (const page of pages) {
+    try {
+      await addPageComment(page.id, buildRequirementComment({
+        issueKey: record.issueKey,
+        issueUrl: jiraIssueUrl(page.url, record.issueKey),
+        summary: record.issue.summary,
+        relation: page.relation,
+      }));
+      commented.push(page.id);
+      console.log(`Commented on requirement "${page.title}" (${page.id}) for ${record.issueKey}`);
+    } catch (error) {
+      console.warn(`Could not comment on requirement page ${page.id} for ${record.issueKey}: ${error.message}`);
+    }
+  }
+  if (commented.length > (record.requirementComments || []).length) {
+    await saveWork(key, { ...record, requirementComments: commented });
   }
 };
 

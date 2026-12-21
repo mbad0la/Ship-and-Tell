@@ -29,6 +29,9 @@ const toAdf = (text = '') => ({
     .map((line) => ({ type: 'paragraph', content: [{ type: 'text', text: line }] })),
 });
 
+/** A description is either plain text or an ADF document already (see buildDescriptionDoc). */
+const asDoc = (description) => (typeof description === 'string' ? toAdf(description) : description);
+
 /**
  * Create a ticket in the workflow's initial status. Callers then move it to In Progress.
  * @returns {Promise<string>} The new issue key.
@@ -41,7 +44,7 @@ export const createIssue = async ({ summary, description, epicKey }) => {
         project: { key: config.projectKey() },
         issuetype: { name: config.issueType() },
         summary: summary.slice(0, 255),
-        description: toAdf(description),
+        description: asDoc(description),
         labels: [PROPOSED_LABEL],
         ...(epicKey ? { parent: { key: epicKey } } : {}),
       },
@@ -56,14 +59,14 @@ export const getIssueSummary = async (issueKey) => {
   return issue ? issue.fields.summary : null;
 };
 
-/** Rewrite a ticket's summary and description (used while it's still Proposed). */
+/** Rewrite a ticket's summary and description (plain text or ADF), while it's still Proposed. */
 export const updateIssueText = async (issueKey, { summary, description }) => {
   await jira(route`/rest/api/3/issue/${issueKey}`, {
     method: 'PUT',
     body: JSON.stringify({
       fields: {
         ...(summary ? { summary: summary.slice(0, 255) } : {}),
-        ...(description ? { description: toAdf(description) } : {}),
+        ...(description ? { description: asDoc(description) } : {}),
       },
     }),
   });

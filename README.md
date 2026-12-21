@@ -9,11 +9,11 @@ from it, has exactly one ticket:**
 
 | When | What happens to the ticket |
 | --- | --- |
-| First push to a new branch | Found or created, then moved to **In Progress** |
-| Later pushes | Refined so it describes everything on the branch |
+| First push to a new branch | Found or created, then moved to **In Progress**; its description gets a **Product** view related to the team's requirements in Confluence |
+| Later pushes | Refined so it describes everything on the branch, Product view included |
 | PR raised (opened, or a draft marked ready) | Moved to **Proposed** once CI is green and no changes are requested; the PR's check waits for a PM; its **Start date** is set to the PR's creation date (if empty) |
 | CI fails, or a reviewer requests changes | Moved to **Blocked**, with the reason in a comment; back to Proposed once fixed |
-| PM accepts | The check turns green and the PR is **merged** (if CI is still green and no changes are requested). **Accepted is final.** |
+| PM accepts | The check turns green and the PR is **merged** (if CI is still green and no changes are requested). The related requirement pages get a comment. **Accepted is final.** |
 | PM rejects | The check turns red and the PR is closed with a neutral comment (the branch is kept, so it can be reopened) |
 | PR merged | Stays Accepted; the AI usage from the commits is attached |
 
@@ -25,6 +25,26 @@ from it, has exactly one ticket:**
 2. **Later pushes** refresh the same ticket. Tickets Ship-and-Tell created are rewritten while In Progress or Proposed;
    once a PM has accepted one, its fields are left alone and a comment describes how the scope changed. Rejected
    tickets, and tickets that existed before the branch, are never rewritten.
+
+   **The Product view.** Every draft and refinement also relates the change to the team's broad product
+   requirements, read from a Confluence space (`CONFLUENCE_SPACE_KEY`). Requirements aren't specs of the change:
+   Claude works out how the change relates to them, in the same call that writes the ticket. The description
+   reads Product first:
+
+   ```
+   Product
+     What changes for users: 1–2 sentences, no code names
+     New behaviours: "When X, the product now Y" → the requirement it serves, or "not covered by requirements"
+     Related requirements: each page, and how this change relates to it
+     Risks and rollout: changed defaults, breaking changes, migrations (left out when there are none)
+   Engineering
+     what the code does
+   ───
+   From PR … · Pushed by …
+   ```
+
+   Requirement ids Claude makes up are dropped. Without a space configured, or with Confluence unreachable, the
+   ticket is written the same way without requirement tags.
 3. **PR raised.** The ticket moves to Proposed only when the PR is ready for a PM: every CI check on the head commit
    has passed and no reviewer's latest review is *Request changes*. A failing check or requested changes move it to
    **Blocked** (with the reason in a ticket comment); once CI is green and the changes are approved or dismissed, it
@@ -36,6 +56,8 @@ from it, has exactly one ticket:**
    An accepted ticket **merges its PR**: only the exact commit the PM accepted, and only while CI is green and no
    changes are requested. If it can't merge yet, the ticket gets a comment saying why; a PR that was still waiting
    for CI is merged once CI passes. A later PR or push on an accepted ticket is never merged without a PM.
+   Accepting also leaves a comment on each related requirement page (*Accepted: SHIP-42 …* and how it relates),
+   once per page, so the requirements build up a record of what was delivered against them.
 5. **On merge**, the AI usage from the PR's commit trailers (model, tokens, cost, turns) is attached to the ticket.
    Accepted is the final status, so the ticket doesn't move. If a PR is merged before its ticket was accepted
    (possible where the check isn't enforced), the app comments on the ticket.
@@ -53,6 +75,7 @@ create two tickets.
 | Ready for review? CI + reviews → Proposed or Blocked | `src/handlers/work.js`, `src/lib/review-rules.js` |
 | Branch work: start, refine and propose the ticket (queue consumer, 900s timeout) | `src/handlers/work.js`, `src/lib/drafter.js` |
 | Merge gate: ticket status → GitHub commit status | `src/lib/gate.js`, `src/handlers/issueUpdated.js` |
+| Product view: requirements in, ticket description and requirement comments out | `src/lib/confluence.js`, `src/lib/product-rules.js`, `src/lib/drafter.js` |
 | On merge: usage from commit trailers (and a comment if merged unaccepted) | `src/handlers/finalise.js`, `src/lib/trailers.js` |
 | Issue panel (UI Kit) | `src/frontend/index.jsx`, `src/handlers/resolver.js` |
 | Rovo retro agent + action | `manifest.yml`, `src/handlers/rovo.js` |
@@ -93,7 +116,8 @@ forge deploy -e development             # variables take effect on the next depl
 forge webtrigger                        # copy the github-webhook URL
 ```
 
-Optional variables: `IN_PROGRESS_STATUS`, `PROPOSED_STATUS`, `BLOCKED_STATUS`, `REJECTED_STATUS`, `ACCEPTED_STATUSES`,
+Optional variables: `CONFLUENCE_SPACE_KEY` (the space holding product requirements, see step 5) and
+`REQUIREMENTS_ROOT_PAGE_ID` (only that page and the pages under it), `IN_PROGRESS_STATUS`, `PROPOSED_STATUS`, `BLOCKED_STATUS`, `REJECTED_STATUS`, `ACCEPTED_STATUSES`,
 `IGNORED_BRANCH_PREFIXES`, `ISSUE_TYPE`, `LLM_MODEL`, `MERGE_METHOD` (`merge`, `squash` or `rebase`), `START_DATE_FIELD_NAME` (default `Start date`) or `START_DATE_FIELD_ID`
 (defaults are in `src/lib/config.js`).
 
@@ -149,6 +173,23 @@ AI-Cost: 1.42
 AI-Turns: 23
 ```
 
+### 5. Product requirements in Confluence (optional)
+
+The app is a Jira app that can also be connected to Confluence on the same site (Jira required, Confluence
+optional in `manifest.yml`). Connecting it lets tickets relate changes to the team's product requirements.
+
+```sh
+forge install -e development --site <site>.atlassian.net --product confluence   # connect the existing installation
+forge variables set -e development CONFLUENCE_SPACE_KEY <KEY>
+forge variables set -e development REQUIREMENTS_ROOT_PAGE_ID <page id>          # optional
+forge deploy -e development
+```
+
+Scopes it adds: `read:space:confluence` (find the space), `read:page:confluence` (read the pages) and
+`write:comment:confluence` (comment when work is accepted). Adding them is a major version: upgrade the Jira
+installation (`forge install --upgrade`) as a site admin. Write requirements as ordinary pages; each page is
+read as plain text, up to 30 pages and about 40,000 characters in total.
+
 ## Development
 
 ```sh
@@ -172,6 +213,8 @@ The main flow is wired up from end to end. Open TODOs are marked in the code (`g
 - Decide whether a big scope change on an accepted ticket should send it back to Proposed
 - Detect drift (planned vs shipped) and show it on the panel
 - Better matching of existing tickets (Teamwork Graph)
+- Cache a summary of the requirements, refreshed when a page changes, instead of sending the pages on every push
+- Requirement coverage in the retro: accepted work that was covered by requirements vs not
 - Link from the commit status to a filtered Jira view; paginate sprint receipts
 - Atlassian MCP "draft a ticket at plan time" step (MCP bonus track)
 

@@ -10,6 +10,10 @@ import { shouldTrackPush, shouldPropose, shouldStart, canRewrite, encodeBranch, 
 import { buildRetroJql } from '../src/lib/retro-rules.js';
 import { withRetry } from '../src/lib/retry.js';
 import { decideReadiness, decideReadyMove, latestPerWorkflow, isAccepted } from '../src/lib/review-rules.js';
+import {
+  htmlToText, selectRequirementPages, buildRequirementsContext, parseProduct, parseEngineering, describeAsText,
+  buildDescriptionDoc, buildRequirementComment, jiraIssueUrl, pagesToComment,
+} from '../src/lib/product-rules.js';
 
 const sign = (body, secret) => 'sha256=' + createHmac('sha256', secret).update(body).digest('hex');
 
@@ -120,12 +124,20 @@ test('draft: links a known candidate, otherwise creates one ticket', () => {
   assert.deepEqual(parseDraft('{"ticket":{"action":"link","existingKey":"SHIP-9"}}', ['SHIP-9'], 'PR'), { action: 'link', existingKey: 'SHIP-9' });
   // invented key -> create, falling back to the PR title for the summary
   const created = parseDraft('```json\n{"ticket":{"action":"link","existingKey":"FAKE-1","epicKey":"FAKE-2"}}\n```', ['SHIP-9'], 'Fix login');
-  assert.deepEqual(created, { action: 'create', summary: 'Fix login', description: '', epicKey: null });
+  assert.deepEqual(created, {
+    action: 'create',
+    summary: 'Fix login',
+    product: { userImpact: '', behaviours: [], related: [], risks: [] },
+    engineering: [],
+    epicKey: null,
+  });
 });
 
 test('refine: returns the refreshed text, tolerating missing fields', () => {
-  assert.deepEqual(parseRefinement('{"ticket":{"summary":"Fix login and refactor auth"}}'), { summary: 'Fix login and refactor auth', description: null });
-  assert.deepEqual(parseRefinement('{}'), { summary: null, description: null });
+  assert.deepEqual(parseRefinement('{"ticket":{"summary":"Fix login and refactor auth"}}'), { summary: 'Fix login and refactor auth', product: null, engineering: null });
+  assert.deepEqual(parseRefinement('{}'), { summary: null, product: null, engineering: null });
+  // An older-style description string still becomes the Engineering lines.
+  assert.deepEqual(parseRefinement('{"ticket":{"description":"Adds a toggle\\n- Saves the choice"}}').engineering, ['Adds a toggle', 'Saves the choice']);
 });
 
 test('retro: sprint when given, otherwise a clamped day window (Kanban)', () => {
@@ -276,4 +288,143 @@ test('start date: a GitHub timestamp becomes a Jira date', () => {
   assert.equal(toJiraDate('2026-12-18T23:59:59-02:00'), '2026-12-19'); // UTC, like GitHub
   assert.equal(toJiraDate(undefined), null);
   assert.equal(toJiraDate('not a date'), null);
+});
+
+// --- Product view ---
+
+const PAGES = [
+  { id: '11', title: 'Accessibility and theming', url: 'https://example.atlassian.net/wiki/spaces/TT/pages/11' },
+  { id: '12', title: 'Portfolio view', url: 'https://example.atlassian.net/wiki/spaces/TT/pages/12' },
+];
+
+test('requirements: Confluence storage format becomes plain text', () => {
+  const html = '<h2>Themes</h2><p>Users can switch to a <strong>low-light</strong> theme &amp; keep it.</p>' +
+    '<ul><li>Applies to every view</li><li>No flash on load</li></ul>' +
+    '<ac:structured-macro ac:name="code"><ac:plain-text-body><![CDATA[theme=dark]]></ac:plain-text-body></ac:structured-macro>' +
+    '<table><tbody><tr><td>A</td><td>B</td></tr></tbody></table>&#39;quoted&#x27;&nbsp;x';
+  assert.equal(htmlToText(html), "Themes\nUsers can switch to a low-light theme & keep it.\n- Applies to every view\n- No flash on load\ntheme=dark\nA | B |\n'quoted' x");
+  assert.equal(htmlToText(''), '');
+});
+
+test('requirements: a root page selects itself and everything under it', () => {
+  const pages = [
+    { id: '3', parentId: '2' }, // listed before its parent
+    { id: '2', parentId: '1' },
+    { id: '1', parentId: '0' },
+    { id: '9', parentId: '0' },
+  ];
+  assert.deepEqual(selectRequirementPages(pages, '1').map((p) => p.id), ['3', '2', '1']);
+  assert.equal(selectRequirementPages(pages, undefined).length, 4);
+  assert.deepEqual(selectRequirementPages(pages, '404'), []);
+});
+
+test('requirements: the prompt context stays within its limits and skips empty pages', () => {
+  const limits = { pages: 2, charsPerPage: 5, totalChars: 8 };
+  const pages = [
+    { id: 1, title: 'Empty', text: '  ' },
+    { id: 2, title: 'A', text: 'aaaaaaaaaa' },
+    { id: 3, title: 'B', text: 'bbbbbbbbbb' },
+    { id: 4, title: 'C', text: 'cccc' },
+  ];
+  assert.deepEqual(buildRequirementsContext(pages, limits), [
+    { id: '2', title: 'A', text: 'aaaaa' },
+    { id: '3', title: 'B', text: 'bbb' }, // total capped at 8
+  ]);
+});
+
+test('product view: tags are checked against the requirements that were sent', () => {
+  const product = parseProduct({
+    userImpact: '  Traders can switch to a dark theme.  ',
+    behaviours: [
+      { text: 'When a trader clicks the theme button, the app switches theme', requirementId: '11' },
+      { text: 'The choice is remembered in this browser', requirementId: null },
+      { text: 'Something tagged with a made-up page', requirementId: '999' },
+      { text: '' },
+      'A plain string behaviour',
+    ],
+    related: [
+      { requirementId: '11', relation: 'Delivers the low-light theme' },
+      { requirementId: '11', relation: 'duplicate' },
+      { requirementId: '999', relation: 'invented' },
+      { requirementId: 12 },
+    ],
+    risks: ['Default stays light', '', 42],
+  }, PAGES);
+
+  assert.equal(product.userImpact, 'Traders can switch to a dark theme.');
+  assert.deepEqual(product.behaviours, [
+    { text: 'When a trader clicks the theme button, the app switches theme', requirement: { id: '11', title: 'Accessibility and theming', url: PAGES[0].url } },
+    { text: 'The choice is remembered in this browser', requirement: null }, // not covered
+    { text: 'Something tagged with a made-up page' }, // no tag rather than a wrong one
+    { text: 'A plain string behaviour', requirement: null },
+  ]);
+  assert.deepEqual(product.related.map((r) => [r.id, r.relation]), [['11', 'Delivers the low-light theme'], ['12', '']]);
+  assert.deepEqual(product.risks, ['Default stays light']);
+});
+
+test('product view: without requirements nothing is tagged or related', () => {
+  const product = parseProduct({ behaviours: [{ text: 'X now does Y', requirementId: null }], related: [{ requirementId: '11' }] }, []);
+  assert.deepEqual(product.behaviours, [{ text: 'X now does Y' }]);
+  assert.deepEqual(product.related, []);
+  assert.deepEqual(parseProduct(null, PAGES), { userImpact: '', behaviours: [], related: [], risks: [] });
+});
+
+test('product view: lists are capped', () => {
+  const many = Array.from({ length: 9 }, (_, i) => `item ${i}`);
+  const product = parseProduct({ behaviours: many, risks: many, related: PAGES.map((p) => ({ requirementId: p.id })) }, PAGES);
+  assert.equal(product.behaviours.length, 5);
+  assert.equal(product.risks.length, 3);
+  assert.equal(parseEngineering(many).length, 5);
+  assert.deepEqual(parseEngineering(undefined), []);
+});
+
+const textOf = (node) => (node.text || '') + (node.content || []).map(textOf).join('');
+
+test('description: Product first, then Engineering, then the footer', () => {
+  const product = parseProduct({
+    userImpact: 'Traders can switch to a dark theme.',
+    behaviours: [{ text: 'The toggle switches theme', requirementId: '11' }, { text: 'The choice is remembered', requirementId: null }],
+    related: [{ requirementId: '11', relation: 'delivers the low-light theme' }],
+    risks: ['Default stays light'],
+  }, PAGES);
+  const doc = buildDescriptionDoc({ product, engineering: ['CSS variables for colours'], footer: 'From PR: https://github.com/o/r/pull/1\nPushed by @alex' });
+
+  assert.equal(doc.type, 'doc');
+  const blocks = doc.content.map((node) => node.type === 'heading' ? `# ${textOf(node)}` : node.type === 'rule' ? '---' : textOf(node));
+  assert.deepEqual(blocks, [
+    '# Product',
+    'What changes for users: Traders can switch to a dark theme.',
+    'New behaviours',
+    'The toggle switches theme → Accessibility and themingThe choice is remembered → not covered by requirements',
+    'Related requirements',
+    'Accessibility and theming: delivers the low-light theme',
+    'Risks and rollout',
+    'Default stays light',
+    '# Engineering',
+    'CSS variables for colours',
+    '---',
+    'From PR: https://github.com/o/r/pull/1',
+    'Pushed by @alex',
+  ]);
+  // Requirement tags and footer URLs are links.
+  const json = JSON.stringify(doc);
+  assert.match(json, /"href":"https:\/\/example.atlassian.net\/wiki\/spaces\/TT\/pages\/11"/);
+  assert.match(json, /"href":"https:\/\/github.com\/o\/r\/pull\/1"/);
+});
+
+test('description: empty sections are left out', () => {
+  const doc = buildDescriptionDoc({ product: { userImpact: '', behaviours: [], related: [], risks: [] }, engineering: ['Refactor only'], footer: 'Pushed by @alex' });
+  assert.deepEqual(doc.content.map((node) => node.type), ['bulletList', 'rule', 'paragraph']); // no Product heading
+  assert.equal(buildDescriptionDoc({}).content.length, 1); // still a valid document
+  assert.equal(describeAsText({ userImpact: 'Users see X.', behaviours: [{ text: 'X happens' }] }, ['Adds X']), 'Users see X.\n- X happens\n- Adds X');
+});
+
+test('write-back: the requirement comment links the ticket and is escaped', () => {
+  const url = jiraIssueUrl('https://example.atlassian.net/wiki/spaces/TT/pages/11', 'SHIP-42');
+  assert.equal(url, 'https://example.atlassian.net/browse/SHIP-42');
+  const html = buildRequirementComment({ issueKey: 'SHIP-42', issueUrl: url, summary: 'Add <dark> theme & toggle', relation: 'Delivers "low-light"' });
+  assert.match(html, /<a href="https:\/\/example.atlassian.net\/browse\/SHIP-42">SHIP-42<\/a> Add &lt;dark&gt; theme &amp; toggle/);
+  assert.match(html, /Delivers &quot;low-light&quot;/);
+  assert.deepEqual(pagesToComment([{ id: '11' }, { id: '12' }], ['11']), [{ id: '12' }]);
+  assert.deepEqual(pagesToComment(undefined, undefined), []);
 });
