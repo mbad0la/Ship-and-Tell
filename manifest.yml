@@ -143,6 +143,8 @@ permissions:
     - read:graph:user:atlassian
     - read:graph:pull-request:external
     - read:graph:repository:external
+    - read:graph:page:confluence
+    - read:graph:space:confluence
   external:
     fetch:
       backend:
