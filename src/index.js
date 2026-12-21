@@ -5,3 +5,4 @@ export { processBranchWork } from './handlers/work';
 export { finalisePr } from './handlers/finalise';
 export { issueUpdated } from './handlers/issueUpdated';
 export { getReceipts } from './handlers/rovo';
+export { kgImpersonationCheck } from './handlers/kg-impersonation-check';

@@ -1,4 +1,4 @@
-import api from '@forge/api';
+import api, { route } from '@forge/api';
 
 /**
  * Spike: what does the Teamwork Graph return on this site? Runs as the viewing user (the graph
@@ -193,6 +193,34 @@ export const kgProbe = async ({ context }) => {
         );
         return { ids, firstPage: first, linked, owners, contributors };
       });
+
+  // 9b. Start from real pages instead: the three most recently edited Confluence pages the viewer
+  // can see (Confluence REST, as the viewer), then ask the graph about each page's people and links.
+  result.pagesFromConfluence = await step(async () => {
+    const response = await api.asUser().requestConfluence(route`/wiki/api/v2/pages?limit=3&sort=-modified-date`);
+    const body = await response.json().catch(() => null);
+    const pages = body?.results?.map((page) => ({ id: page.id, title: page.title, spaceId: page.spaceId })) ?? [];
+    if (pages.length === 0) return { status: response.status, pages };
+    const typenames = new Set();
+    const ask = async (field, id) => {
+      const res = await graph(`query shipandtell_${field}($id: ID!) { ${field}(id: $id, first: 5) { edges { node { __typename } } } }`, { id });
+      const nodes = res.data?.[field]?.edges?.map((edge) => edge.node?.__typename) ?? null;
+      nodes?.forEach((name) => name && typenames.add(name));
+      return { count: nodes?.length ?? null, nodeTypes: nodes ? [...new Set(nodes)] : null, errors: res.errors };
+    };
+    const PAGE_FIELDS = ['confluencePageLinkedConfluencePages', 'confluencePageCreator', 'confluencePageOwners', 'confluencePageContributors'];
+    const perPage = await Promise.all(pages.map(async (page) => {
+      const ari = `ari:cloud:confluence:${cloudId}:page/${page.id}`; // format not documented; checked here
+      const answers = await Promise.all(PAGE_FIELDS.map((field) => ask(field, ari)));
+      return { ...page, ari, ...Object.fromEntries(PAGE_FIELDS.map((field, i) => [field, answers[i]])) };
+    }));
+    const types = {};
+    await Promise.all([...typenames].map(async (name) => {
+      const res = await graph(`query shipandtell_probeType($name: String!) { __type(name: $name) { fields { name type { kind name ofType { kind name } } } } }`, { name });
+      types[name] = res.data?.__type?.fields?.map((field) => `${field.name}: ${typeName(field.type)}`) ?? res.errors;
+    }));
+    return { pages: perPage, nodeTypes: types };
+  });
 
   // 10. Raw Cypher: is it open to this app? The connection's shape, then one tiny query.
   result.cypher = await step(async () => {

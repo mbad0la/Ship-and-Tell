@@ -32,6 +32,10 @@ modules:
             statusCode: 401
             contentType: application/json
             body: '{"status":"unauthorized"}'
+    # Spike: Teamwork Graph from background code, as a user. Remove with kg-probe.
+    - key: kg-impersonation-check
+      function: kg-impersonate-fn
+      urlFormat: v2
 
   # ── Background work (LLM calls can exceed the 25s function limit) ─────
   consumer:
@@ -121,6 +125,8 @@ modules:
       handler: index.issueUpdated
     - key: get-receipts-fn
       handler: index.getReceipts
+    - key: kg-impersonate-fn
+      handler: index.kgImpersonationCheck
 
 resources:
   - key: main
