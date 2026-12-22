@@ -101,7 +101,9 @@ export const buildBlockerTicket = ({ downstreamRepo, upstreamRepo, shipped, pr }
  * @param {string} args.targetStatus Status it is moving to.
  * @param {{ heads?: Record<string, string> } | null} args.checkRecord The stored check result.
  * @param {{ key: string, headSha?: string }[]} args.workRecords Branches linked to the ticket.
- * @param {{ issueKey: string, statusCategory: string }[]} args.blockers The check's blockers, with current status.
+ * @param {{ issueKey: string, statusCategory: string, status?: string }[]} args.blockers The check's blockers, with
+ *   their current status name and category. A blocker is done in an accepted status, or in any "done"-category
+ *   status other than the rejected one (a failed test must not let the change through).
  * @param {boolean} args.hasDownstream Whether any of the ticket's repos has downstream repos set. Without
  *   any, a missing check record isn't an error (e.g. tickets proposed before the check existed).
  * @param {{ proposed: string, accepted: string[], rejected: string }} args.names Workflow status names.
@@ -130,7 +132,9 @@ export const evaluateTransition = ({ fromStatus, targetStatus, checkRecord, work
   }
 
   if (accepting) {
-    const open = blockers.filter((blocker) => blocker.statusCategory !== DONE_CATEGORY).map((blocker) => blocker.issueKey);
+    const done = (blocker) => names.accepted.some((name) => sameName(name, blocker.status))
+      || (blocker.statusCategory === DONE_CATEGORY && !sameName(blocker.status, names.rejected));
+    const open = blockers.filter((blocker) => !done(blocker)).map((blocker) => blocker.issueKey);
     if (open.length > 0) {
       return { ok: false, message: `Downstream tests are still open: ${open.join(', ')}. Finish them before accepting.` };
     }

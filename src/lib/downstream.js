@@ -83,7 +83,7 @@ export const checkTransition = async ({ issueKey, fromStatus, targetStatus }) =>
   const checkRecord = await getIssueProperty(issueKey, DOWNSTREAM_PROPERTY);
   const blockerKeys = (checkRecord?.blockers || []).map((blocker) => blocker.issueKey);
   const categories = await getStatusCategories(blockerKeys);
-  const blockers = blockerKeys.map((key) => ({ issueKey: key, statusCategory: categories[key] }));
+  const blockers = blockerKeys.map((key) => ({ issueKey: key, status: categories[key]?.status, statusCategory: categories[key]?.category }));
 
   const decision = evaluateTransition({ fromStatus, targetStatus, checkRecord, workRecords, blockers, hasDownstream, names: statusNames() });
   return decision.ok ? { result: true } : { result: false, errorMessage: decision.message };

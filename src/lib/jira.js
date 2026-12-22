@@ -218,7 +218,7 @@ export const linkBlocks = (blockerKey, blockedKey) =>
     body: JSON.stringify({ type: { name: 'Blocks' }, outwardIssue: { key: blockerKey }, inwardIssue: { key: blockedKey } }),
   });
 
-/** Each ticket's status category key ("new", "indeterminate", "done"); null for missing tickets. */
+/** Each ticket's status name and category key ("new", "indeterminate", "done"); null for missing tickets. */
 export const getStatusCategories = async (issueKeys) => {
   if (issueKeys.length === 0) return {};
   const result = await jira(route`/rest/api/3/search/jql`, {
@@ -226,7 +226,9 @@ export const getStatusCategories = async (issueKeys) => {
     body: JSON.stringify({ jql: `key in (${issueKeys.join(',')})`, maxResults: issueKeys.length, fields: ['status'] }),
   });
   const categories = Object.fromEntries(issueKeys.map((key) => [key, null]));
-  for (const issue of result?.issues || []) categories[issue.key] = issue.fields.status?.statusCategory?.key ?? null;
+  for (const issue of result?.issues || []) {
+    categories[issue.key] = { status: issue.fields.status?.name ?? null, category: issue.fields.status?.statusCategory?.key ?? null };
+  }
   return categories;
 };
 

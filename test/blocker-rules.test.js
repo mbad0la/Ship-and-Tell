@@ -84,3 +84,12 @@ test('leaving Proposed: a failed test ticket blocks the decision', () => {
   assert.equal(result.ok, false);
   assert.match(result.message, /ticker-tape/);
 });
+
+test('leaving Proposed: a blocker counts as done when accepted, or done but not rejected', () => {
+  const base = { fromStatus: 'Proposed', targetStatus: 'Accepted', workRecords: [{ key: 'w1', headSha: 'a' }], checkRecord: { heads: { w1: 'a' } }, names };
+  // Accepted in a workflow where Accepted isn't in the Done category.
+  assert.deepEqual(evaluateTransition({ ...base, blockers: [{ issueKey: 'SHIP-36', status: 'Accepted', statusCategory: 'indeterminate' }] }), { ok: true });
+  // A rejected (failed) test never lets the change through, even in a Done-category status.
+  assert.equal(evaluateTransition({ ...base, blockers: [{ issueKey: 'SHIP-36', status: 'Rejected', statusCategory: 'done' }] }).ok, false);
+  assert.deepEqual(evaluateTransition({ ...base, blockers: [{ issueKey: 'SHIP-36', status: 'Done', statusCategory: 'done' }] }), { ok: true });
+});
