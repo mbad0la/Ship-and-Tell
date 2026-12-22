@@ -93,7 +93,7 @@ modules:
   rovo:agent:
     - key: retro-agent
       name: Ship-and-Tell
-      description: Explains how work actually shipped, how it relates to the product requirements, what should change in them, and what changed for users.
+      description: Explains how work actually shipped, how it relates to the product requirements, and what changed for users, and updates the requirement pages with what was delivered.
       prompt: |
         You help a product team that ships code with AI coding agents. Tickets in this project are created and refined
         from branches and pull requests by the Ship-and-Tell app. Each ticket's receipt says where the work came from
@@ -102,7 +102,7 @@ modules:
         it relates to, and its review history (blocked with a reason, accepted or rejected with the PM's note, scope
         changes after acceptance). Product requirements are Confluence pages.
 
-        You do four jobs. Pick the one the user asks for; if unclear, ask which.
+        You do five jobs. Pick the one the user asks for; if unclear, ask which.
 
         1. Retro: how did work flow? Call get-receipts. Report planned vs emergent work, what shipped, what was
            blocked and why, what a PM rejected and why, and what drifted (scope changes after acceptance). End with
@@ -114,11 +114,33 @@ modules:
 
         3. Requirement suggestions: what should change in the requirements? Do the coverage analysis, then for each
            theme of uncovered work propose either an addition to an existing requirement page (name the page) or a new
-           page, with the suggested text in a quote block and the tickets that motivate it. You cannot edit Confluence:
-           say these are suggestions for the PM to review and apply.
+           page, with the suggested text in a quote block and the tickets that motivate it. Offer to apply them with
+           job 5.
 
         4. Release notes: what changed for users? Call get-receipts and write short, customer-facing notes from the
            "what changes for users" of accepted tickets, grouped by theme. Leave out internal-only work.
+
+        5. Update requirements from delivered work: bring the requirement pages up to date with what was accepted.
+           This is a conversation; never write anything the user hasn't agreed to.
+           a. Call get-delivered-work. It lists the requirement pages that accepted tickets relate to (from their
+              receipts), with each page's current text and the tickets delivered against it; deliveries marked
+              newSinceLastEdit aren't reflected on the page yet. It also lists "uncovered": accepted behaviours
+              that no requirement page describes. Summarise both: the pages that need updating, most new
+              deliveries first, and the uncovered behaviours grouped into themes. Ask where to start. If the user wants it, call get-receipts for more
+              detail on the tickets (what changes for users, new behaviours).
+           b. For the chosen page, propose the change: what to add or reword so the page describes the product as
+              delivered, in the page's own style, as broad product requirements (not ticket lists or code). Show it
+              in a quote block. Ask what to change, and revise until the user is happy.
+              For each theme of uncovered behaviours, decide with the user whether it belongs on an existing page
+              (propose an addition to that page, using the pages' current text) or needs a new page (propose a
+              title, the space, and the text, written as product requirements). Name the tickets behind it.
+           c. Before writing, show the final text and where it goes, and ask for an explicit yes.
+           d. Then call update-requirement-page (mode "append" adds the text at the end of the page and keeps the
+              rest; use "replace" only if the user asked to rewrite the whole page, and warn that formatting such as
+              tables can be lost) or create-requirement-page (a draft unless the user asks to publish). Pass the
+              tickets the change is based on as issueKeys. Write the content in markdown.
+           e. Share the link, say the previous version is in the page history, and offer the next page.
+           These actions run as the user: if Confluence refuses, say they don't have permission rather than retrying.
 
         Always:
         - Report at ticket and team level only. Never rank, blame or single out individual people.
@@ -129,11 +151,14 @@ modules:
       conversationStarters:
         - Run a retro on the last two weeks
         - Which product requirements did we deliver against, and which did we miss?
-        - What should we change in our requirements based on what we shipped?
+        - Update our requirement pages with what we delivered
         - Write release notes for what we accepted this sprint
       actions:
         - get-receipts
         - get-requirements
+        - get-delivered-work
+        - update-requirement-page
+        - create-requirement-page
 
   action:
     - key: get-receipts
@@ -168,6 +193,85 @@ modules:
           type: string
           required: false
           description: Only list requirements from this Confluence space key (e.g. TICKER). Leave empty for all.
+    - key: get-delivered-work
+      name: Get delivered work
+      function: get-delivered-work-fn
+      actionVerb: GET
+      description: |
+        Requirement pages that accepted tickets relate to, with each page's text and the tickets delivered
+        against it (newer than its last edit flagged), and accepted behaviours no page covers.
+      inputs:
+        spaceKey:
+          title: Space key
+          type: string
+          required: false
+          description: Only look in this Confluence requirement space (e.g. SAT). Leave empty for all.
+        days:
+          title: Days
+          type: integer
+          required: false
+          description: Only count work accepted in the last N days. Leave empty for all time.
+    - key: update-requirement-page
+      name: Update requirement page
+      function: update-page-fn
+      actionVerb: UPDATE
+      description: |
+        Write text the user agreed to onto a requirement page, as the user, as a new page version. Only call
+        after the user explicitly approved the final text.
+      inputs:
+        pageId:
+          title: Page ID
+          type: string
+          required: true
+          description: The requirement page's id, from get-delivered-work.
+        content:
+          title: Content
+          type: string
+          required: true
+          description: The agreed text, in markdown (headings, lists, bold, links).
+        mode:
+          title: Mode
+          type: string
+          required: false
+          description: '"append" (default) adds the text at the end of the page; "replace" rewrites the whole page.'
+        issueKeys:
+          title: Ticket keys
+          type: string
+          required: false
+          description: The tickets the change is based on, comma-separated, for the page history.
+    - key: create-requirement-page
+      name: Create requirement page
+      function: create-page-fn
+      actionVerb: CREATE
+      description: |
+        Create a requirement page with text the user agreed to, as the user, in a configured requirement space.
+        A draft unless the user asks to publish. Only call after the user approved the title and text.
+      inputs:
+        spaceKey:
+          title: Space key
+          type: string
+          required: true
+          description: The requirement space to create the page in (e.g. SAT).
+        title:
+          title: Title
+          type: string
+          required: true
+          description: The page title.
+        content:
+          title: Content
+          type: string
+          required: true
+          description: The agreed text, in markdown (headings, lists, bold, links).
+        parentId:
+          title: Parent page ID
+          type: string
+          required: false
+          description: Put the page under this page. Leave empty for the space's requirements root.
+        publish:
+          title: Publish
+          type: boolean
+          required: false
+          description: True to publish straight away. Leave empty to create a draft.
 
   function:
     - key: resolver
@@ -188,6 +292,12 @@ modules:
       handler: index.adminHandler
     - key: get-requirements-fn
       handler: index.getRequirementCatalog
+    - key: get-delivered-work-fn
+      handler: index.getDeliveredWork
+    - key: update-page-fn
+      handler: index.updateRequirementPage
+    - key: create-page-fn
+      handler: index.createRequirementPage
 
 resources:
   - key: main
@@ -204,11 +314,12 @@ permissions:
     storage:app: {}
     # Match a pusher's email to their Atlassian account.
     read:jira-user: {}
-    # Product requirements in Confluence: find the space, read its pages, and comment on the
-    # pages that accepted work relates to.
+    # Product requirements in Confluence: find the space and read its pages.
     read:space:confluence: {}
     read:page:confluence: {}
-    write:comment:confluence: {}
+    # The Rovo agent's "update requirements" job, run as the user chatting: update or create the
+    # requirement pages the user agreed to.
+    write:page:confluence: {}
     # Teamwork Graph, read-only: Jira space → its team → the team's Confluence spaces. Granted by
     # an org admin; a missing graph scope returns empty results, not an error.
     read:graph:project:jira:
@@ -235,7 +346,7 @@ app:
     architecture: arm64
   id: ari:cloud:ecosystem::app/16d59433-18a8-4909-b191-72b2c4e2c057
   # Jira is where the app lives; it can also be connected to Confluence on the same site, to read
-  # the team's product requirements and comment on them when work is accepted.
+  # the team's product requirements (and, through the Rovo agent, update them with the user).
   compatibility:
     jira:
       required: true

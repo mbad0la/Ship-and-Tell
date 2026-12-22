@@ -2,8 +2,6 @@ import { refreshGate } from '../lib/gate';
 import { shouldCloseOnReject, shouldMergeOnAccept, REJECTED_PR_COMMENT } from '../lib/gate-rules';
 import { closePr, commentOnPr } from '../lib/github';
 import { addComment, getStatusInfo, getRecentComments, appendReceiptHistory } from '../lib/jira';
-import { addPageComment } from '../lib/confluence';
-import { buildRequirementComment, jiraIssueUrl, pagesToComment } from '../lib/product-rules';
 import { isAccepted } from '../lib/review-rules';
 import { statusNames } from '../lib/config';
 import { decisionNote } from '../lib/retro-rules';
@@ -16,8 +14,10 @@ import { getWork, getWorkKeysForIssue, saveWork } from '../lib/store';
  * button green without anyone re-running a check.
  *
  * An accepted ticket merges its PR (if CI is still green and no changes are requested); a
- * rejected ticket closes its PR, with a neutral comment so the author is notified. Accepting also
- * comments on the product requirement pages the work relates to (see commentOnRequirements).
+ * rejected ticket closes its PR, with a neutral comment so the author is notified.
+ *
+ * Accepted work isn't written back to Confluence: each receipt already names the requirement pages
+ * its ticket relates to, so the Rovo agent finds what was delivered against a page from the tickets.
  */
 export const issueUpdated = async (event) => {
   const statusChanged = event.changelog?.items?.some((item) => item.fieldId === 'status' || item.field === 'status');
@@ -39,7 +39,6 @@ export const issueUpdated = async (event) => {
     if (decision) console.log(`Gate for ${key} is now ${decision.state} after ${event.issue.key} changed status`);
     if (shouldCloseOnReject(decision, record)) await closeRejectedPr(key, record);
     if (shouldMergeOnAccept(decision, record)) await mergeAcceptedPr(key, record);
-    if (accepted) await commentOnRequirements(key);
   }
 };
 
@@ -55,40 +54,6 @@ const recordDecision = async (issueKey, type) => {
     await appendReceiptHistory(issueKey, { type, ...(note ? { note } : {}), at });
   } catch (error) {
     console.warn(`Could not record the ${type} decision on ${issueKey}: ${error.message}`);
-  }
-};
-
-/**
- * The flywheel's return half: accepted work is recorded on the requirement pages it relates to,
- * so the requirements build up a history of what was actually delivered against them.
- *
- * Each page gets one comment per branch, even if the ticket is moved out of Accepted and back.
- * A Confluence failure (e.g. the app isn't connected to Confluence) is logged and skipped: it
- * must never get in the way of the merge.
- */
-const commentOnRequirements = async (key) => {
-  // Read the record again: merging (above) may have just saved it.
-  const record = await getWork(key);
-  const pages = pagesToComment(record?.issue?.product?.related, record?.requirementComments);
-  if (!pages.length) return;
-
-  const commented = [...(record.requirementComments || [])];
-  for (const page of pages) {
-    try {
-      await addPageComment(page.id, buildRequirementComment({
-        issueKey: record.issueKey,
-        issueUrl: jiraIssueUrl(page.url, record.issueKey),
-        summary: record.issue.summary,
-        relation: page.relation,
-      }));
-      commented.push(page.id);
-      console.log(`Commented on requirement "${page.title}" (${page.id}) for ${record.issueKey}`);
-    } catch (error) {
-      console.warn(`Could not comment on requirement page ${page.id} for ${record.issueKey}: ${error.message}`);
-    }
-  }
-  if (commented.length > (record.requirementComments || []).length) {
-    await saveWork(key, { ...record, requirementComments: commented });
   }
 };
 

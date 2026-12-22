@@ -25,8 +25,8 @@ Ship-and-Tell is a Forge app (`manifest.yml`) that integrates with **Jira**, **C
 | Atlassian capability | How Ship-and-Tell uses it | Forge modules and APIs |
 | --- | --- | --- |
 | **Jira** | Creates, refines and transitions tickets; stores a per-ticket receipt; issue panel; admin page; workflow condition that stops developers approving their own work; reacts to a PM moving a ticket | `jira:issuePanel`, `jira:adminPage`, `jira:workflowCondition`, `trigger` (`avi:jira:updated:issue`), Jira REST API, issue properties |
-| **Confluence** | Reads the team's product requirement pages for the ticket's Product view; comments on each related page when work is accepted | Multi-app compatibility (Jira required, Confluence optional), Confluence REST API v2 |
-| **Rovo** | The *Ship-and-Tell* agent runs retros, requirement coverage, requirement suggestions and release notes | `rovo:agent`, `action` (`get-receipts`, `get-requirements`) |
+| **Confluence** | Reads the team's product requirement pages for the ticket's Product view; the Rovo agent updates them with the PM from delivered work | Multi-app compatibility (Jira required, Confluence optional), Confluence REST API v2 |
+| **Rovo** | The *Ship-and-Tell* agent runs retros, requirement coverage, requirement suggestions and release notes, and updates the requirement pages with what was delivered, with the user | `rovo:agent`, `action` (`get-receipts`, `get-requirements`, `get-delivered-work`, `update-requirement-page`, `create-requirement-page`) |
 | **Teamwork Graph** | Finds the Confluence spaces of the team that owns the Jira space, and suggests an assignee from who owns the related requirement pages | Teamwork Graph API (read-only graph scopes) |
 | **Forge platform** | GitHub webhooks in, long-running drafting in the background, settings and secrets per installation | `webtrigger`, `consumer` (async events, 900 s), `function`, Forge KVS and secret storage, `llm` |
 
@@ -39,15 +39,23 @@ setting (default `claude-sonnet-5-5`).
 ### Bonus prize: Best Agents
 
 The **Ship-and-Tell** Rovo agent (`rovo:agent`, key `retro-agent`) reads the receipts Ship-and-Tell keeps on every
-ticket, and the requirement pages, as the user who is chatting, so it only sees what they can see. Its two actions are
-ordinary `action` modules that other agents can use as tools:
+ticket, and the requirement pages, as the user who is chatting, so it only sees and changes what they can. Its actions
+are ordinary `action` modules that other agents can use as tools:
 
 - `get-receipts`: receipts for a sprint (Scrum) or the last N days (Kanban): origin (planned or emergent), what shipped,
   what changes for users, behaviours tagged with the requirement they serve, and review history.
 - `get-requirements`: the configured requirement pages (title, space, link, last updated, excerpt), optionally for one space.
+- `get-delivered-work`: the requirement pages that accepted tickets relate to (from their receipts), with each page's text
+  and the tickets delivered against it, flagging those accepted since the page was last edited; and the accepted
+  behaviours no requirement page covers.
+- `update-requirement-page` (`UPDATE`): writes agreed text onto a requirement page as a new page version, appended by
+  default.
+- `create-requirement-page` (`CREATE`): a new requirement page with agreed text, as a draft unless the user asks to publish.
 
-It does four jobs: **retro**, **requirement coverage**, **requirement suggestions** (text for the PM to apply; it never
-edits Confluence) and **release notes**. See step 6 of [How it works](#how-it-works).
+It does five jobs: **retro**, **requirement coverage**, **requirement suggestions**, **release notes** and **updating
+the requirements from delivered work**. The last one closes the loop: code → ticket related to requirement pages →
+accepted → the agent and the PM agree the new requirement text → the page is updated, so the next ticket is written
+against requirements that describe the product as it is. See step 6 of [How it works](#how-it-works).
 
 ### Bonus prize: Teamwork Graph
 
@@ -69,7 +77,7 @@ A missing graph permission returns empty results, so the configured spaces are u
 | Later pushes | Refined so it describes everything on the branch, Product view included |
 | PR raised (opened, or a draft marked ready) | Moved to **Proposed** once CI is green and no changes are requested; the PR's check waits for a PM; its **Start date** is set to the PR's creation date (if empty) |
 | CI fails, or a reviewer requests changes | Moved to **Blocked**, with the reason in a comment; back to Proposed once fixed |
-| PM accepts | The check turns green and the PR is **merged** (if CI is still green and no changes are requested). The related requirement pages get a comment. **Accepted is final.** |
+| PM accepts | The check turns green and the PR is **merged** (if CI is still green and no changes are requested). **Accepted is final.** |
 | PM rejects | The check turns red and the PR is closed with a neutral comment (the branch is kept, so it can be reopened) |
 | PR merged | Stays Accepted; the Jira link to the PR shows as merged |
 
@@ -111,21 +119,27 @@ A missing graph permission returns empty results, so the configured spaces are u
    through. A rejected ticket also closes its PR, once, with a neutral comment. An accepted ticket **merges its PR**:
    only the exact commit the PM accepted, and only while CI is green and no changes are requested. If it can't merge
    yet, the ticket gets a comment saying why; a PR that was still waiting for CI is merged once CI passes. A later PR
-   or push on an accepted ticket is never merged without a PM. Accepting also leaves a comment on each related
-   requirement page (*Accepted: SHIP-42 …* and how it relates), once per page, so the requirements build up a record
-   of what was delivered against them.
+   or push on an accepted ticket is never merged without a PM. Nothing is written to Confluence on acceptance: the
+   receipt already records which requirement pages the work relates to, and the agent (step 6) uses it to bring
+   those pages up to date with the PM.
 5. **On merge**, the receipt records the merge and the ticket's link to the PR shows as merged. Accepted is the final
    status, so the ticket doesn't move. If a PR is merged before its ticket was accepted (possible where the check
    isn't enforced), the app comments on the ticket.
 6. **Ask the Ship-and-Tell agent** (Rovo Chat). It reads the receipts, and the requirement pages, as the user asking,
-   and does four jobs, for a sprint (Scrum) or the last N days (Kanban, 14 by default):
+   and does five jobs, for a sprint (Scrum) or the last N days (Kanban, 14 by default):
    - **Retro:** planned vs emergent work, what was blocked and why, what a PM rejected (with their note), and scope
      that kept growing after acceptance. Each receipt keeps this review history.
    - **Requirement coverage:** which requirements got accepted work, which got none, and shipped behaviours no
      requirement covers, grouped into themes.
    - **Requirement suggestions:** proposed additions to requirement pages, or new pages, for uncovered themes, as text
-     for the PM to review. The agent never edits Confluence.
+     for the PM to review.
    - **Release notes:** customer-facing notes from the accepted tickets' "what changes for users".
+   - **Update requirements from delivered work:** the agent groups the accepted tickets by the requirement pages their
+     receipts relate them to, shows which deliveries a page doesn't reflect yet, groups the accepted behaviours no page
+     covers into themes (each becomes an addition to a page or a **new page**), and drafts the new text *with* the person
+     chatting. Nothing is written until they approve the final text. It then appends it to the page (or rewrites the
+     page, if asked) as a new version that can be restored from the page history, or creates a new page as a draft.
+     It writes as that person, only in the configured requirement spaces, and the version message names the tickets.
 
    Team level only: it never ranks or singles out people.
 
@@ -297,8 +311,8 @@ each requirement page the ticket relates to, its owners and contributors. The me
 a page counts 2, contributing 1; ties go to the pusher), with a comment saying why. If no member is involved, the
 pusher is assigned. Tickets that already have an assignee are left alone.
 
-**Scopes.** Confluence: `read:space:confluence` (find the space), `read:page:confluence` (read the pages) and
-`write:comment:confluence` (comment when work is accepted). Teamwork Graph: `read:jira-user` (match the pusher's
+**Scopes.** Confluence: `read:space:confluence` (find the space), `read:page:confluence` (read the pages) and,
+for the agent's requirement updates, run as the user, `write:page:confluence` (update or create the page). Teamwork Graph: `read:jira-user` (match the pusher's
 email) and the read-only `read:graph:project:jira`, `read:graph:team:atlassian`, `read:graph:space:confluence`,
 `read:graph:user:atlassian` and `read:graph:page:confluence`, declared with `allowImpersonation: true` because drafting
 runs in the background and reads the graph as the pusher. An org admin grants them (admin.atlassian.com → Connected
@@ -312,13 +326,13 @@ apps → Ship-and-Tell → Permissions). A missing graph permission gives empty 
 | Branch work: start, refine and propose the ticket (queue consumer, 900 s timeout) | `src/handlers/work.js`, `src/lib/drafter.js` |
 | Ready for review? CI + reviews → Proposed or Blocked | `src/handlers/work.js`, `src/lib/review-rules.js` |
 | Merge gate: ticket status → GitHub commit status, merge on accept | `src/lib/gate.js`, `src/lib/readiness.js`, `src/handlers/issueUpdated.js` |
-| Product view: requirements in, ticket description and requirement comments out | `src/lib/confluence.js`, `src/lib/product-rules.js`, `src/lib/drafter.js` |
+| Product view: requirements in, ticket description out | `src/lib/confluence.js`, `src/lib/product-rules.js`, `src/lib/drafter.js` |
 | Teamwork Graph: team spaces and suggested assignee | `src/lib/graph.js`, `src/lib/graph-rules.js` |
 | Workflow condition: developers can't approve their own work | `manifest.yml` (`jira:workflowCondition`) |
 | On merge: receipt and PR link marked merged (and a comment if merged unaccepted) | `src/handlers/finalise.js` |
 | Issue panel (UI Kit) | `src/frontend/index.jsx`, `src/handlers/resolver.js` |
 | Admin page: settings, status, setup guide (UI Kit) | `src/frontend/admin.jsx`, `src/handlers/admin.js`, `src/lib/settings.js`, `src/lib/settings-rules.js` |
-| Rovo agent *Ship-and-Tell* + actions `get-receipts`, `get-requirements` | `manifest.yml`, `src/handlers/rovo.js`, `src/lib/retro-rules.js` |
+| Rovo agent *Ship-and-Tell* + actions `get-receipts`, `get-requirements`, `get-delivered-work`, `update-requirement-page`, `create-requirement-page` | `manifest.yml`, `src/handlers/rovo.js`, `src/lib/retro-rules.js`, `src/lib/requirement-update-rules.js` |
 | Branch ↔ PR ↔ issue links (Forge KVS) | `src/lib/store.js` |
 | Per-ticket receipt (Jira issue property `ship-and-tell-receipt`) | `src/lib/jira.js` |
 

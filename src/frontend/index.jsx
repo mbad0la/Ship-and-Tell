@@ -45,7 +45,7 @@ const App = () => {
       {receipt.product?.related?.length > 0 && (
         <Stack space="space.050">
           <Heading size="xsmall">Related requirements</Heading>
-          {/* The Confluence pages Claude related this work to; they get a comment when it's accepted. */}
+          {/* The Confluence pages Claude related this work to; the Rovo agent uses them to update requirements. */}
           {receipt.product.related.map((page) => (
             <Text key={page.id}>
               <Link href={page.url} openNewTab>{page.title}</Link>
