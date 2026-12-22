@@ -1,6 +1,7 @@
 import { compareBranch, setCommitStatus } from '../lib/github';
 import {
   createIssue, findCandidateIssues, getIssueSummary, getStatusInfo, updateIssueText, addComment, transitionTo, updateReceipt, upsertRemoteLink, setStartDateIfEmpty,
+  appendReceiptHistory,
 } from '../lib/jira';
 import { draftTicket, refineTicket } from '../lib/drafter';
 import { getRequirements } from '../lib/confluence';
@@ -174,6 +175,8 @@ const refine = async (record, { work, commits, files, newPusher, requirements })
     } else if (textChanged) {
       // Accepted already: tell the PM what changed instead of silently rewriting what they approved.
       await addComment(record.issueKey, `Ship-and-Tell: scope changed after new commits (up to ${record.headSha.slice(0, 7)}).\n${describeAsText(next.product, next.engineering) || next.summary}`);
+      // Kept on the receipt too, so the agent can point out work that kept growing after acceptance.
+      await appendReceiptHistory(record.issueKey, { type: 'scope-changed', at: new Date().toISOString() });
       // TODO: decide with the team whether a big scope change should send the ticket back to Proposed.
     }
   }
@@ -256,7 +259,11 @@ const evaluateReadiness = async (record) => {
   await moveTo(record.issueKey, target);
   // Say why on the ticket, so whoever picks it up knows what to fix. Jira only: GitHub shows
   // nothing beyond the neutral check.
-  if (target === config.blockedStatus()) await addComment(record.issueKey, `Ship-and-Tell: blocked. ${readiness.reason}.`);
+  if (target === config.blockedStatus()) {
+    await addComment(record.issueKey, `Ship-and-Tell: blocked. ${readiness.reason}.`);
+    // Kept on the receipt too, so the agent can explain what slowed work down.
+    await appendReceiptHistory(record.issueKey, { type: 'blocked', reason: readiness.reason, at: new Date().toISOString() });
+  }
 };
 
 /**

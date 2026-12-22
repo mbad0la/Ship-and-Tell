@@ -4,4 +4,4 @@ export { githubWebhook } from './handlers/webhook';
 export { processBranchWork } from './handlers/work';
 export { finalisePr } from './handlers/finalise';
 export { issueUpdated } from './handlers/issueUpdated';
-export { getReceipts } from './handlers/rovo';
+export { getReceipts, getRequirementCatalog } from './handlers/rovo';

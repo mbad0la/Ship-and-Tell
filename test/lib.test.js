@@ -6,7 +6,9 @@ import { verifyGithubSignature, getHeader } from '../src/lib/signature.js';
 import { decideGate, shouldCloseOnReject, shouldMergeOnAccept, REJECTED_PR_COMMENT } from '../src/lib/gate-rules.js';
 import { parseDraft, parseRefinement, findIssueKey } from '../src/lib/draft-parse.js';
 import { shouldTrackPush, shouldPropose, shouldStart, canRewrite, encodeBranch, buildPrRemoteLink, addPusher, buildSourceFooter, toJiraDate } from '../src/lib/work-rules.js';
-import { buildRetroJql } from '../src/lib/retro-rules.js';
+import {
+  buildRetroJql, addHistoryEvent, adfToText, decisionNote, toRetroIssue, allRequirementSpaces, toCatalogueEntry,
+} from '../src/lib/retro-rules.js';
 import { withRetry } from '../src/lib/retry.js';
 import { decideReadiness, decideReadyMove, latestPerWorkflow, isAccepted } from '../src/lib/review-rules.js';
 import {
@@ -486,4 +488,68 @@ test('product view: long lines are cut at a word, never mid-word', () => {
   assert.ok(long.startsWith(behaviour.text.slice(0, -1)));
   // Short lines and odd whitespace are just tidied.
   assert.equal(parseProduct({ userImpact: '  Two\n  lines  ' }, []).userImpact, 'Two lines');
+});
+
+// --- Ship-and-Tell agent ---
+
+test('agent: review history keeps the latest events', () => {
+  let history = [];
+  for (let i = 0; i < 25; i += 1) history = addHistoryEvent(history, { type: 'blocked', reason: `r${i}`, at: `t${i}` });
+  assert.equal(history.length, 20);
+  assert.equal(history[0].reason, 'r5');
+  assert.equal(history.at(-1).reason, 'r24');
+  assert.deepEqual(addHistoryEvent(undefined, { type: 'accepted' }), [{ type: 'accepted' }]);
+});
+
+test('agent: a decision note is the PM\'s latest comment from around the decision', () => {
+  const body = (text) => ({ type: 'doc', version: 1, content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] });
+  const at = '2026-12-22T10:00:00Z';
+  const comments = [
+    { author: { accountType: 'app' }, created: '2026-12-22T09:59:00Z', body: body('Ship-and-Tell: blocked.') },
+    { author: { accountType: 'atlassian' }, created: '2026-12-22T09:30:00Z', body: body('Out of scope   for this quarter.') },
+    { author: { accountType: 'atlassian' }, created: '2026-12-20T09:00:00Z', body: body('Old comment') },
+  ];
+  assert.equal(decisionNote(comments, at), 'Out of scope for this quarter.');
+  assert.equal(decisionNote(comments.slice(0, 1), at), null); // only the app commented
+  assert.equal(decisionNote([comments[2]], at), null); // too long before the decision
+  assert.equal(adfToText({ type: 'doc', content: [{ type: 'bulletList', content: [{ type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'a' }] }] }] }] }).trim(), 'a');
+});
+
+test('agent: a receipt becomes what the agent reasons about', () => {
+  const issue = { key: 'SHIP-42', fields: { summary: 'Dark theme', status: { name: 'Accepted' } } };
+  const receipt = {
+    origin: 'emergent',
+    pr: { url: 'https://github.com/o/r/pull/7' },
+    shipped: 'Adds a theme toggle',
+    product: {
+      userImpact: 'Traders can use a dark theme.',
+      behaviours: [
+        { text: 'Toggle switches theme', requirement: { id: '11', title: 'Theming', url: 'u' } },
+        { text: 'Choice is remembered', requirement: null },
+        { text: 'Untagged' },
+      ],
+      related: [{ id: '11', title: 'Theming', url: 'u', relation: 'delivers it' }],
+    },
+    history: [{ type: 'blocked', reason: 'CI failed: test', at: 't1' }, { type: 'accepted', at: 't2' }],
+    usage: { cost: 9 }, // deprecated fields are ignored
+  };
+  const out = toRetroIssue(issue, receipt);
+  assert.deepEqual(out.newBehaviours.map((b) => b.requirement), ['Theming', 'not covered by requirements', null]);
+  assert.deepEqual(out.relatedRequirements, [{ id: '11', title: 'Theming' }]);
+  assert.equal(out.history.length, 2);
+  assert.equal(out.userImpact, 'Traders can use a dark theme.');
+  assert.ok(!('usage' in out) && !('aiUsage' in out));
+  assert.equal(toRetroIssue(issue, null).origin, 'planned (no PR receipt)');
+});
+
+test('agent: every configured requirement space once, and short catalogue entries', () => {
+  const byRepo = parseRepoSpaces('ticker-tape=TICKER,DESIGN; Ship-and-Tell=SAT; other=TICKER');
+  const spaces = allRequirementSpaces({ defaults: [{ key: 'SAT' }, { key: 'PROD' }], byRepo });
+  assert.deepEqual(spaces.map((s) => s.key), ['SAT', 'PROD', 'TICKER', 'DESIGN']);
+  assert.deepEqual(allRequirementSpaces({}), []);
+
+  const entry = toCatalogueEntry({ id: '11', title: 'Theming', spaceName: 'Ticker Tape', url: 'u', lastUpdated: '2026-12-01', text: 'x'.repeat(500) });
+  assert.equal(entry.excerpt.length, 300);
+  assert.equal(entry.space, 'Ticker Tape');
+  assert.equal(entry.lastUpdated, '2026-12-01');
 });
