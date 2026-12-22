@@ -29,10 +29,6 @@ const github = async (path, options = {}) => {
 export const compareBranch = (owner, repo, base, head) =>
   github(`/repos/${owner}/${repo}/compare/${encodeURIComponent(base)}...${encodeURIComponent(head)}`);
 
-/** Commits on a PR (GitHub returns up to 250). */
-export const listPrCommits = (owner, repo, number) =>
-  github(`/repos/${owner}/${repo}/pulls/${number}/commits?per_page=100`);
-
 /**
  * Set the commit status that branch protection requires before merging.
  * @param {'pending'|'success'|'failure'|'error'} state

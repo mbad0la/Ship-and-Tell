@@ -4,7 +4,7 @@ import { buildRetroJql } from '../lib/retro-rules';
 
 /**
  * Rovo action: return the receipts for the work under review, so the retro agent can reason
- * about planned vs emergent work, AI cost and drift.
+ * about planned vs emergent work, drift, and how shipped work relates to the product requirements.
  *
  * Scope is a sprint when `sprintId` is given, otherwise the last `days` days (default 14),
  * which is what Kanban teams need since they have no sprints.
@@ -35,7 +35,8 @@ export const getReceipts = async (payload) => {
         origin: receipt?.origin || 'planned (no PR receipt)',
         pr: receipt?.pr?.url || null,
         shipped: receipt?.shipped || null,
-        aiUsage: receipt?.usage || null,
+        userImpact: receipt?.product?.userImpact || null,
+        relatedRequirements: (receipt?.product?.related || []).map((page) => page.title),
         detachedFromPr: receipt?.detachedAt ? receipt.detachedReason : null,
       };
     }),
