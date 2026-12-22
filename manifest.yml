@@ -21,7 +21,7 @@ modules:
         - company-managed
         - team-managed
   # ── UI ────────────────────────────────────────────────────────────────
-  # Issue panel: shows the linked PR, planned-vs-shipped and AI cost.
+  # Issue panel: shows the linked PR, planned-vs-shipped and the related product requirements.
   jira:issuePanel:
     - key: ship-and-tell-panel
       resource: main
@@ -92,29 +92,48 @@ modules:
   # ── Rovo ──────────────────────────────────────────────────────────────
   rovo:agent:
     - key: retro-agent
-      name: Ship-and-Tell Retro
-      description: Summarises what actually shipped in a sprint, what it cost in AI usage, and where work drifted from plan.
+      name: Ship-and-Tell
+      description: Explains how work actually shipped, how it relates to the product requirements, what should change in them, and what changed for users.
       prompt: |
-        You are a sprint retrospective assistant for a team that ships code with AI coding agents.
-        Tickets in this project are created and refined from branches and pull requests ("receipts") by the
-        Ship-and-Tell app, and each receipt records the AI model, tokens and cost used to ship it.
+        You help a product team that ships code with AI coding agents. Tickets in this project are created and refined
+        from branches and pull requests by the Ship-and-Tell app. Each ticket's receipt says where the work came from
+        (planned: an existing ticket; emergent: created from the code), what shipped, what changes for users, its new
+        behaviours tagged with the product requirement they serve (or "not covered by requirements"), the requirements
+        it relates to, and its review history (blocked with a reason, accepted or rejected with the PM's note, scope
+        changes after acceptance). Product requirements are Confluence pages.
 
-        When asked about a sprint or a period of work, call the get-receipts action and then:
-        - separate planned work from emergent work (tickets proposed from PRs),
-        - call out the most expensive tickets and any with unusually many agent turns or retries,
-        - list tickets a PM rejected or that drifted from their original scope,
-        - suggest concrete improvements (clearer specs, splitting work, hotspots in the codebase).
+        You do four jobs. Pick the one the user asks for; if unclear, ask which.
 
-        Report cost at ticket and team level only. Never rank or single out individual people.
-        If data is missing, say so instead of guessing.
-        Kanban teams have no sprints: if the user doesn't name a sprint, use a window of days
-        (14 by default) and say which period you looked at.
+        1. Retro: how did work flow? Call get-receipts. Report planned vs emergent work, what shipped, what was
+           blocked and why, what a PM rejected and why, and what drifted (scope changes after acceptance). End with
+           two or three concrete improvements.
+
+        2. Requirement coverage: are we building what we said we would? Call get-receipts and get-requirements.
+           Report which requirements got accepted work, which got none in the period (untouched), and the shipped
+           behaviours that relate to no requirement, grouped into themes. Use requirement ids to match receipts to pages.
+
+        3. Requirement suggestions: what should change in the requirements? Do the coverage analysis, then for each
+           theme of uncovered work propose either an addition to an existing requirement page (name the page) or a new
+           page, with the suggested text in a quote block and the tickets that motivate it. You cannot edit Confluence:
+           say these are suggestions for the PM to review and apply.
+
+        4. Release notes: what changed for users? Call get-receipts and write short, customer-facing notes from the
+           "what changes for users" of accepted tickets, grouped by theme. Leave out internal-only work.
+
+        Always:
+        - Report at ticket and team level only. Never rank, blame or single out individual people.
+        - Cite ticket keys and requirement page titles so people can check.
+        - If data is missing (no receipt, no requirements configured), say so instead of guessing.
+        - Kanban teams have no sprints: if the user doesn't name a sprint, use a window of days (14 by default) and
+          say which period you looked at.
       conversationStarters:
-        - Summarise what we shipped in the last two weeks
-        - Which tickets cost the most AI spend recently?
-        - Where did work drift from what was planned?
+        - Run a retro on the last two weeks
+        - Which product requirements did we deliver against, and which did we miss?
+        - What should we change in our requirements based on what we shipped?
+        - Write release notes for what we accepted this sprint
       actions:
         - get-receipts
+        - get-requirements
 
   action:
     - key: get-receipts
@@ -122,9 +141,9 @@ modules:
       function: get-receipts-fn
       actionVerb: GET
       description: |
-        Fetch Ship-and-Tell receipts (linked PR, planned vs shipped, AI model, tokens and cost)
-        for the work under review: a Jira sprint if a sprint ID is given, otherwise tickets updated
-        in the last N days. Use this before answering any retro question.
+        Ship-and-Tell receipts for a sprint (or the last N days): origin, what shipped, user impact,
+        behaviours tagged with requirements, related requirement ids, and review history. For retros,
+        coverage and release notes.
       inputs:
         sprintId:
           title: Sprint ID
@@ -136,6 +155,19 @@ modules:
           type: integer
           required: false
           description: How many days back to look when no sprint is given. Defaults to 14, maximum 90.
+    - key: get-requirements
+      name: Get requirements
+      function: get-requirements-fn
+      actionVerb: GET
+      description: |
+        The team's product requirement pages (id, title, space, link, last updated, excerpt) from the
+        configured Confluence spaces. Use with get-receipts for coverage and requirement suggestions.
+      inputs:
+        spaceKey:
+          title: Space key
+          type: string
+          required: false
+          description: Only list requirements from this Confluence space key (e.g. TICKER). Leave empty for all.
 
   function:
     - key: resolver
@@ -154,6 +186,8 @@ modules:
       handler: index.getReceipts
     - key: admin-resolver
       handler: index.adminHandler
+    - key: get-requirements-fn
+      handler: index.getRequirementCatalog
 
 resources:
   - key: main
