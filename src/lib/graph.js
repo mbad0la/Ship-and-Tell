@@ -52,10 +52,15 @@ const graphAs = async (accountId, query, variables) => {
     const body = await response.json().catch(() => null);
     return { data: body?.data ?? null, errors: body?.errors ?? null };
   };
-  const first = await once();
-  if (!isRetryableGraphError(first.errors)) return first;
-  await new Promise((resolve) => setTimeout(resolve, 1500));
-  return once();
+  // Permission checks are often briefly unavailable (PERMISSION_RATE_LIMITED, marked retryable):
+  // back off 2 s, 4 s, then 8 s before giving up.
+  let result = await once();
+  for (const delay of [2000, 4000, 8000]) {
+    if (!isRetryableGraphError(result.errors)) return result;
+    await new Promise((resolve) => setTimeout(resolve, delay));
+    result = await once();
+  }
+  return result;
 };
 
 // installContext is `ari:cloud:jira::site/<cloudId>`.
@@ -111,16 +116,26 @@ export const suggestAssignee = async ({ accountId, installContext, pages = [] })
     const teams = await graphAs(accountId, TEAMS_BY_SPACE, { spaceAri });
     const memberLists = await Promise.all(teamIdsFrom(teams.data).map((teamAri) => graphAs(accountId, TEAM_MEMBERS, { teamAri })));
     const members = [...new Set(memberLists.flatMap((result) => accountIdsFrom(result.data, 'atlassianTeamMembers')))];
+    // If the graph couldn't answer, say nothing: falling back to the pusher would claim nobody on the
+    // team knows the work, which we can't tell.
+    // (An error with no results means no answer; errors alongside results, e.g. one null member, are fine.)
+    const unanswered = [
+      ...(teams.errors?.length && teamIdsFrom(teams.data).length === 0 ? [teams] : []),
+      ...memberLists.filter((result) => result.errors?.length && accountIdsFrom(result.data, 'atlassianTeamMembers').length === 0),
+    ];
+    if (unanswered.length > 0) {
+      console.warn(`Graph unavailable for the assignee: ${unanswered[0].errors.map((e) => e.message).join('; ')}`);
+      return null;
+    }
 
     const cloudId = cloudIdOf(installContext);
     const withPeople = await Promise.all(pages.map(async (page) => {
       const result = await graphAs(accountId, PAGE_PEOPLE, { pageAri: `ari:cloud:confluence:${cloudId}:page/${page.id}` });
       if (result.errors?.length) console.warn(`Graph: people on page ${page.id}: ${result.errors.map((e) => e.message).join('; ')}`);
-      return {
-        ...page,
-        owners: accountIdsFrom(result.data, 'confluencePageOwners'),
-        contributors: accountIdsFrom(result.data, 'confluencePageContributors'),
-      };
+      const owners = accountIdsFrom(result.data, 'confluencePageOwners');
+      const contributors = accountIdsFrom(result.data, 'confluencePageContributors');
+      if (result.errors?.length && owners.length + contributors.length === 0) throw new Error(`no answer for page ${page.id}`);
+      return { ...page, owners, contributors };
     }));
     console.log(`Graph: ${members.length} team member(s), ${withPeople.length} related page(s) for the assignee`);
     return rankAssignee({ members, pages: withPeople, pusher: accountId });
