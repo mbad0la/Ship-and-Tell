@@ -162,6 +162,7 @@ const GuideTab = () => (
         <ListItem><Text>A company-managed project (e.g. SHIP) with the statuses In Progress, Blocked, Proposed, Accepted and Rejected. Set its key under Settings → Jira.</Text></ListItem>
         <ListItem><Text>Transitions: In Progress → Proposed → Accepted / Rejected, plus In Progress → Blocked, Proposed → Blocked and Blocked → Proposed. Accepted is final.</Text></ListItem>
         <ListItem><Text>On Proposed → Accepted and Proposed → Rejected: restrict to your PM role ("User is in project role") and add the rule "Not the developer (Ship-and-Tell)" so nobody approves their own work. Jira and site admins are exempt.</Text></ListItem>
+        <ListItem><Text>On the same two transitions, add the validator "Downstream tests done (Ship-and-Tell)". With Settings → Downstream repos set, raising a PR creates a test ticket for each dependent repo that blocks the shipped ticket; Accepted is refused until they're done.</Text></ListItem>
         <ListItem><Text>Board columns: In Progress | Blocked | Proposed | Accepted | Rejected. A "Start date" date field on the screens shows when the PR was raised.</Text></ListItem>
       </List>
     </Stack>

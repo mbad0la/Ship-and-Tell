@@ -209,6 +209,11 @@ alive: from 1 February 2027, development and staging deployments expire.
   `site-admins`) are exempt and can approve any ticket. Pushers are matched to Atlassian accounts by email (see
   step 5); a pusher who can't be matched is only caught if they're the assignee. Remove the condition before
   uninstalling the app: Jira can't evaluate it without the app, and the transitions would be hidden from everyone.
+- Also add the app's **Downstream tests done (Ship-and-Tell)** validator to both transitions. When repos depend on
+  the one that changed (admin page → *Downstream repos*, e.g. `Ship-and-Tell=ship-and-tell-playground`), raising
+  the PR gives each of them a test ticket (label `downstream-test`) that **blocks** the shipped ticket. The validator
+  refuses Accepted until those are done, and refuses Accepted or Rejected while the check is missing or older than
+  the latest push (it re-runs on every push). Repos with no downstream repos are never held up.
 - Board columns: **In Progress | Blocked | Proposed | Accepted | Rejected**.
 
 ### 2. Configure the app

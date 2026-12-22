@@ -37,7 +37,7 @@ const asDoc = (description) => (typeof description === 'string' ? toAdf(descript
  * Create a ticket in the workflow's initial status. Callers then move it to In Progress.
  * @returns {Promise<string>} The new issue key.
  */
-export const createIssue = async ({ summary, description, epicKey }) => {
+export const createIssue = async ({ summary, description, epicKey, labels = [] }) => {
   const created = await jira(route`/rest/api/3/issue`, {
     method: 'POST',
     body: JSON.stringify({
@@ -46,7 +46,7 @@ export const createIssue = async ({ summary, description, epicKey }) => {
         issuetype: { name: config.issueType() },
         summary: summary.slice(0, 255),
         description: asDoc(description),
-        labels: [PROPOSED_LABEL],
+        labels: [PROPOSED_LABEL, ...labels],
         ...(epicKey ? { parent: { key: epicKey } } : {}),
       },
     }),
@@ -201,3 +201,34 @@ export const getRecentComments = async (issueKey, max = 10) => {
   const result = await jira(route`/rest/api/3/issue/${issueKey}/comment?orderBy=-created&maxResults=${max}`);
   return result?.comments || [];
 };
+
+/** An issue property's value, or null when it isn't set. */
+export const getIssueProperty = (issueKey, property) =>
+  jira(route`/rest/api/3/issue/${issueKey}/properties/${property}`).then((p) => p?.value ?? null);
+
+/** Replace an issue property's value. */
+export const setIssueProperty = (issueKey, property, value) =>
+  jira(route`/rest/api/3/issue/${issueKey}/properties/${property}`, { method: 'PUT', body: JSON.stringify(value) });
+
+/** Link two tickets so that `blockerKey` blocks `blockedKey` (Jira's built-in "Blocks" link type). */
+export const linkBlocks = (blockerKey, blockedKey) =>
+  jira(route`/rest/api/3/issueLink`, {
+    method: 'POST',
+    // For "Blocks", the outward issue is the one that blocks ("blocks"), the inward one is blocked.
+    body: JSON.stringify({ type: { name: 'Blocks' }, outwardIssue: { key: blockerKey }, inwardIssue: { key: blockedKey } }),
+  });
+
+/** Each ticket's status category key ("new", "indeterminate", "done"); null for missing tickets. */
+export const getStatusCategories = async (issueKeys) => {
+  if (issueKeys.length === 0) return {};
+  const result = await jira(route`/rest/api/3/search/jql`, {
+    method: 'POST',
+    body: JSON.stringify({ jql: `key in (${issueKeys.join(',')})`, maxResults: issueKeys.length, fields: ['status'] }),
+  });
+  const categories = Object.fromEntries(issueKeys.map((key) => [key, null]));
+  for (const issue of result?.issues || []) categories[issue.key] = issue.fields.status?.statusCategory?.key ?? null;
+  return categories;
+};
+
+/** A status's name from its id (workflow validators are given ids). */
+export const getStatusName = async (statusId) => (await jira(route`/rest/api/3/status/${statusId}`))?.name ?? null;
