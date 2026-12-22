@@ -11,6 +11,7 @@ import {
   updateRequirementPage as updatePage, createRequirementPage as createPage,
 } from './handlers/rovo';
 import { adminHandler as admin } from './handlers/admin';
+import { downstreamValidator as validator } from './handlers/validator';
 
 export const handler = withSettings(panelResolver);
 export const githubWebhook = withSettings(webhook);
@@ -23,3 +24,4 @@ export const getDeliveredWork = withSettings(deliveredWork);
 export const updateRequirementPage = withSettings(updatePage);
 export const createRequirementPage = withSettings(createPage);
 export const adminHandler = withSettings(admin);
+export const downstreamValidator = withSettings(validator);

@@ -36,6 +36,7 @@ export const SETTINGS = [
   { name: 'IGNORED_BRANCH_PREFIXES', group: 'GitHub', label: 'Ignored branch prefixes', help: 'Comma-separated. These branches never get a ticket.', placeholder: 'dependabot/,renovate/' },
   { name: 'CONFLUENCE_SPACE_KEYS', group: 'Requirements', label: 'Default requirement spaces', help: 'Comma-separated Confluence space keys; KEY:<page id> limits a space to that page and its children. Added after the team\'s spaces from the Teamwork Graph.' },
   { name: 'REQUIREMENTS_BY_REPO', group: 'Requirements', label: 'Requirement spaces per repo', help: 'e.g. "ticker-tape=TT,DESIGN:240; owner/repo=SAT". Overrides the defaults for those repos.' },
+  { name: 'DOWNSTREAM_REPOS', group: 'Downstream tests', label: 'Downstream repos', help: 'Who must test a change before it\'s accepted, e.g. "Ship-and-Tell=ship-and-tell-playground,ticker-tape; api=web". Each gets a test ticket that blocks the shipped one.' },
   { name: 'LLM_MODEL', group: 'Drafting', label: 'Drafting model', help: 'Forge LLMs model id used to draft tickets.', placeholder: 'claude-sonnet-5-5' },
 ];
 

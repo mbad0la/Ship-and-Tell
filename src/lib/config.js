@@ -60,6 +60,9 @@ export const config = {
     ),
     byRepo: parseRepoSpaces(setting('REQUIREMENTS_BY_REPO')),
   }),
+  // Repos that must be tested when another repo ships: "upstream=downstream1,downstream2; …".
+  // Each downstream repo gets a test ticket that blocks the shipped ticket (see downstream.js).
+  downstreamRepos: () => setting('DOWNSTREAM_REPOS') || '',
   // Model used to draft tickets. Forge LLMs lists the supported IDs.
   llmModel: () => setting('LLM_MODEL') || 'claude-sonnet-5-5',
 };
@@ -82,6 +85,12 @@ export const STATUS_CONTEXT = 'review/approval';
 
 /** Jira issue property that holds the receipt shown in the panel and read by Rovo. */
 export const RECEIPT_PROPERTY = 'ship-and-tell-receipt';
+
+/** Jira issue property holding the downstream check: { checkedAt, heads, blockers, failed }. */
+export const DOWNSTREAM_PROPERTY = 'ship-and-tell-downstream-check';
+
+/** Extra label on downstream test tickets. */
+export const DOWNSTREAM_LABEL = 'downstream-test';
 
 /** Label added to every ticket the app creates, so they're easy to filter on boards. */
 export const PROPOSED_LABEL = 'ship-and-tell';

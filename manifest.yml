@@ -6,6 +6,17 @@ modules:
   # (Not the Jira reporter: Ship-and-Tell itself creates the tickets.)
   # Jira evaluates the expression; there is no function call. Tickets without a receipt only
   # exclude the assignee. Members of the Jira/site admin groups always pass.
+  # Workflow validator: refuses Proposed → Accepted while downstream test tickets are open, and
+  # Proposed → Accepted / Rejected until the downstream check has run on the latest commits.
+  # Add it to those two transitions. Repos with no downstream repos set are never held up.
+  jira:workflowValidator:
+    - key: downstream-tests-done
+      name: Downstream tests done (Ship-and-Tell)
+      description: Refuses accepting a ticket until the test tickets for repos that depend on it are done.
+      function: downstream-validator-fn
+      projectTypes:
+        - company-managed
+        - team-managed
   jira:workflowCondition:
     - key: not-the-developer
       name: Not the developer (Ship-and-Tell)
@@ -298,6 +309,8 @@ modules:
       handler: index.updateRequirementPage
     - key: create-page-fn
       handler: index.createRequirementPage
+    - key: downstream-validator-fn
+      handler: index.downstreamValidator
 
 resources:
   - key: main

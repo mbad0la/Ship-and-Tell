@@ -17,6 +17,7 @@ import { checkReadiness, mergeAccepted } from '../lib/readiness';
 import { refreshGate } from '../lib/gate';
 import { config, statusNames } from '../lib/config';
 import { workKey, getWork, saveWork } from '../lib/store';
+import { runDownstreamCheck } from '../lib/downstream';
 
 /**
  * Queue consumer for branch work. Every branch has exactly one ticket, and the PR raised from
@@ -72,6 +73,8 @@ export const processBranchWork = async (event, context) => {
   // Save before proposing: the readiness check calls GitHub and can fail, and the branch's PR link
   // must survive that, or a PM accepting or rejecting the ticket would never reach the PR.
   await saveWork(key, record);
+  // Downstream test tickets, pinned to this head commit, before a PM can see the ticket in Proposed.
+  if (record.pr) await runDownstreamCheck(key, record).catch((error) => console.warn(`Downstream check failed for ${record.issueKey}: ${error.message}`));
   if (kind === 'pr-raised' && record.issueKey) await propose(record);
   await refreshGate(record);
 };
