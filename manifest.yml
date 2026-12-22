@@ -12,7 +12,7 @@ modules:
       description: Hides the transition from the ticket's assignee and from anyone who pushed the work, so someone else has to approve it. Jira and site admins are exempt.
       # Jira and site administrators are exempt, so an admin can still approve in a pinch.
       expression: >-
-        user.groups.some(group => group.startsWith('jira-admins') || group == 'site-admins')
+        user.groups.some(group => group.indexOf('jira-admins') == 0 || group == 'site-admins')
         || ((issue.assignee == null || issue.assignee.accountId != user.accountId)
             && (issue.properties['ship-and-tell-receipt'] == null
                 || issue.properties['ship-and-tell-receipt'].developers == null
