@@ -1,9 +1,10 @@
 import api, { route } from '@forge/api';
 import { config, RECEIPT_PROPERTY } from '../lib/config';
+import { buildAcceptedJql } from '../lib/retro-rules';
 import { buildRetroJql, toRetroIssue, allRequirementSpaces, toCatalogueEntry } from '../lib/retro-rules';
-import { getRequirements, getPageComments, getPage, updatePage, createPage, findSpace } from '../lib/confluence';
+import { getRequirements, getPage, updatePage, createPage, findSpace } from '../lib/confluence';
 import {
-  toDeliveredPage, rankDeliveredPages, markdownToStorage, parseIssueKeys, versionMessage, updatedBody,
+  acceptedAt, deliveriesByPage, toDeliveredPage, rankDeliveredPages, markdownToStorage, parseIssueKeys, versionMessage, updatedBody,
   validateWrite, writeErrorMessage,
 } from '../lib/requirement-update-rules';
 
@@ -71,17 +72,19 @@ const requirementSpaces = (spaceKey) => {
   return allRequirementSpaces(config.requirementSpaces()).filter((space) => !wanted || space.key.toUpperCase() === wanted);
 };
 
-// Pages are checked for comments a few at a time, to stay well inside the action's time limit.
-const COMMENT_BATCH = 8;
-const MAX_PAGES_CHECKED = 60;
+// Requirement pages are read a few at a time, to stay well inside the action's time limit.
+const PAGE_BATCH = 8;
+const MAX_PAGES = 40;
 
 /**
- * get-delivered-work: the requirement pages Ship-and-Tell commented on when a PM accepted work,
- * with each page's current text and the tickets delivered against it. A delivery is "new" when it
- * was accepted after the page was last edited, so those pages are the ones to update first.
+ * get-delivered-work: the requirement pages that accepted tickets relate to, with each page's
+ * current text and the tickets delivered against it. Found from the tickets: every receipt names
+ * the requirement pages its work relates to, and how. A delivery is "new" when it was accepted
+ * after the page was last edited, so those pages are the ones to update first.
  *
  * This is step one of updating requirements: the agent shows what was delivered, discusses the
  * new text with the user, and only then calls update-requirement-page or create-requirement-page.
+ * Everything is read as the user, and only pages in the configured requirement spaces are listed.
  */
 export const getDeliveredWork = async (payload) => {
   const spaces = requirementSpaces(payload?.spaceKey);
@@ -91,18 +94,43 @@ export const getDeliveredWork = async (payload) => {
   const days = Number(payload?.days) > 0 ? Math.min(Number(payload.days), 365) : null;
   const since = days ? new Date(Date.now() - days * 86400000).toISOString() : undefined;
 
-  const pages = await getRequirements(spaces, { asUser: true });
-  if (!pages) return { error: 'Could not read the requirement spaces from Confluence.' };
-  const candidates = pages.filter((page) => page.text.trim()).slice(0, MAX_PAGES_CHECKED);
+  const response = await api.asUser().requestJira(route`/rest/api/3/search/jql`, {
+    method: 'POST',
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      jql: buildAcceptedJql({ projectKey: config.projectKey(), accepted: config.acceptedStatuses() }),
+      maxResults: 100,
+      fields: ['summary', 'statuscategorychangedate'],
+      properties: [RECEIPT_PROPERTY],
+    }),
+  });
+  if (!response.ok) return { error: `Could not search for accepted tickets (${response.status}).` };
+  const { issues = [] } = await response.json();
+  // TODO: paginate with nextPageToken when there are more than 100 accepted tickets.
 
+  const tickets = issues.map((issue) => {
+    const receipt = issue.properties?.[RECEIPT_PROPERTY] || null;
+    return {
+      key: issue.key,
+      summary: issue.fields?.summary,
+      acceptedAt: acceptedAt(receipt, issue.fields?.statuscategorychangedate),
+      related: receipt?.product?.related || [],
+    };
+  });
+  const byPage = [...deliveriesByPage(tickets, { since }).values()].slice(0, MAX_PAGES);
+
+  // Read each page as it is now, and keep only pages in the requirement spaces.
+  const allowed = await allowedSpaceIds(spaces);
   const delivered = [];
-  for (let i = 0; i < candidates.length; i += COMMENT_BATCH) {
-    const batch = candidates.slice(i, i + COMMENT_BATCH);
-    const results = await Promise.all(batch.map(async (page) => {
+  for (let i = 0; i < byPage.length; i += PAGE_BATCH) {
+    const results = await Promise.all(byPage.slice(i, i + PAGE_BATCH).map(async (entry) => {
       try {
-        return toDeliveredPage(page, await getPageComments(page.id, { asUser: true }), { since });
+        const page = await getPage(entry.id, { asUser: true });
+        const space = allowed.get(page.spaceId);
+        if (!space) return null;
+        return toDeliveredPage({ ...page, spaceKey: space.key, spaceName: space.name }, entry.deliveries);
       } catch (error) {
-        console.warn(`Could not read comments on requirement page ${page.id}: ${error.message}`);
+        console.warn(`Could not read requirement page ${entry.id}: ${error.message}`);
         return null;
       }
     }));
@@ -113,19 +141,19 @@ export const getDeliveredWork = async (payload) => {
   return {
     spaces: spaces.map((space) => space.key),
     period: days ? `last ${days} days` : 'all time',
-    pagesChecked: candidates.length,
+    acceptedTickets: tickets.length,
     pages: ranked,
-    note: ranked.length ? undefined : 'No requirement page has accepted work recorded against it yet.',
+    note: ranked.length ? undefined : 'No accepted ticket relates to a requirement page in these spaces yet.',
   };
 };
 
-/** The ids of the configured requirement spaces, as the user sees them. */
-const allowedSpaceIds = async () => {
+/** The configured requirement spaces the user can see, by space id → { key, name }. */
+const allowedSpaceIds = async (spaces = requirementSpaces()) => {
   const ids = new Map();
-  for (const space of requirementSpaces()) {
+  for (const space of spaces) {
     try {
       const found = await findSpace(space.key, { asUser: true });
-      if (found) ids.set(String(found.id), space.key);
+      if (found) ids.set(String(found.id), { key: space.key, name: found.name || space.key });
     } catch (error) {
       console.warn(`Could not look up requirement space ${space.key}: ${error.message}`);
     }
@@ -147,7 +175,7 @@ export const updateRequirementPage = async (payload) => {
 
   try {
     const page = await getPage(String(payload.pageId).trim(), { asUser: true });
-    const spaceKey = (await allowedSpaceIds()).get(page.spaceId);
+    const spaceKey = (await allowedSpaceIds()).get(page.spaceId)?.key;
     if (!spaceKey) return { error: 'That page is not in one of the configured requirement spaces, so Ship-and-Tell will not change it.' };
 
     const issueKeys = parseIssueKeys(payload?.issueKeys);

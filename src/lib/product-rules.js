@@ -347,24 +347,3 @@ export const buildDescriptionDoc = ({ product, engineering = [], footer = '' }) 
 
   return { type: 'doc', version: 1, content: content.length ? content : [paragraph(text(' '))] };
 };
-
-// --- Write-back to Confluence ---
-
-const escapeHtml = (value = '') =>
-  String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-
-/** The Jira ticket's URL, on the same site as the Confluence page. */
-export const jiraIssueUrl = (pageUrl, issueKey) => `${new URL(pageUrl).origin}/browse/${issueKey}`;
-
-/**
- * The comment left on a requirements page when a PM accepts work related to it (storage format).
- * @param {{ issueKey: string, issueUrl: string, summary: string, relation?: string }} args
- */
-export const buildRequirementComment = ({ issueKey, issueUrl, summary, relation }) =>
-  `<p><strong>Accepted:</strong> <a href="${escapeHtml(issueUrl)}">${escapeHtml(issueKey)}</a> ${escapeHtml(summary || '')}</p>` +
-  (relation ? `<p>${escapeHtml(relation)}</p>` : '') +
-  '<p><em>Added by Ship-and-Tell when the work was accepted.</em></p>';
-
-/** Related pages that haven't had an "Accepted" comment for this branch yet. */
-export const pagesToComment = (related = [], alreadyCommented = []) =>
-  related.filter((page) => !alreadyCommented.includes(page.id));

@@ -5,7 +5,7 @@ import { htmlToText, selectRequirementPages } from './product-rules';
  * Confluence REST helpers, for the team's product requirements. The app is a Jira app that can
  * also be connected to Confluence on the same site.
  *
- * Background work (writing tickets, comments on acceptance) runs as the app. The Rovo agent reads
+ * Background work (writing tickets) runs as the app. The Rovo agent reads
  * requirements as the user chatting with it, so they only see pages they're allowed to open.
  */
 
@@ -94,25 +94,7 @@ export const getRequirements = async (spaces = [], as = {}) => {
   return readAny ? pages : null;
 };
 
-/** Add a footer comment (storage format) to a page. */
-export const addPageComment = (pageId, storageHtml) =>
-  confluence(route`/wiki/api/v2/footer-comments`, {
-    method: 'POST',
-    body: JSON.stringify({ pageId: String(pageId), body: { representation: 'storage', value: storageHtml } }),
-  });
 
-/**
- * A page's footer comments, as storage format with when each was made. Used to find the app's
- * "Accepted" comments (see parseDeliveryComment). Up to 100, which covers a requirement page.
- */
-export const getPageComments = async (pageId, as = {}) => {
-  const result = await confluence(route`/wiki/api/v2/pages/${pageId}/footer-comments?body-format=storage&limit=100`, {}, as);
-  return (result?.results || []).map((comment) => ({
-    id: String(comment.id),
-    createdAt: comment.version?.createdAt || null,
-    storage: comment.body?.storage?.value || '',
-  }));
-};
 
 /** One page with its body (storage format), version number and space, for updating it. */
 export const getPage = async (pageId, as = {}) => {
@@ -123,7 +105,9 @@ export const getPage = async (pageId, as = {}) => {
     spaceId: String(page.spaceId),
     status: page.status,
     version: page.version?.number || 1,
+    lastUpdated: page.version?.createdAt || null,
     storage: page.body?.storage?.value || '',
+    text: htmlToText(page.body?.storage?.value || ''),
     url: `${page._links?.base || ''}${page._links?.webui || ''}`,
   };
 };

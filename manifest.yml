@@ -122,8 +122,8 @@ modules:
 
         5. Update requirements from delivered work: bring the requirement pages up to date with what was accepted.
            This is a conversation; never write anything the user hasn't agreed to.
-           a. Call get-delivered-work. It lists the requirement pages Ship-and-Tell commented on when work was
-              accepted, with each page's current text and the tickets delivered against it. Deliveries marked
+           a. Call get-delivered-work. It lists the requirement pages that accepted tickets relate to (from their
+              receipts), with each page's current text and the tickets delivered against it. Deliveries marked
               newSinceLastEdit aren't reflected on the page yet. Summarise the pages that need updating, most new
               deliveries first, and ask which one to start with. If the user wants it, call get-receipts for more
               detail on the tickets (what changes for users, new behaviours).
@@ -195,8 +195,8 @@ modules:
       function: get-delivered-work-fn
       actionVerb: GET
       description: |
-        Requirement pages that Ship-and-Tell commented on when work was accepted: each page's current text and
-        the tickets delivered against it, flagging deliveries newer than the page's last edit.
+        Requirement pages that accepted tickets relate to: each page's current text and the tickets delivered
+        against it (from their receipts), flagging deliveries newer than the page's last edit.
       inputs:
         spaceKey:
           title: Space key
@@ -311,14 +311,11 @@ permissions:
     storage:app: {}
     # Match a pusher's email to their Atlassian account.
     read:jira-user: {}
-    # Product requirements in Confluence: find the space, read its pages, and comment on the
-    # pages that accepted work relates to.
+    # Product requirements in Confluence: find the space and read its pages.
     read:space:confluence: {}
     read:page:confluence: {}
-    write:comment:confluence: {}
-    # The Rovo agent's "update requirements" job, run as the user chatting: find the app's
-    # acceptance comments, then update or create the requirement pages the user agreed to.
-    read:comment:confluence: {}
+    # The Rovo agent's "update requirements" job, run as the user chatting: update or create the
+    # requirement pages the user agreed to.
     write:page:confluence: {}
     # Teamwork Graph, read-only: Jira space → its team → the team's Confluence spaces. Granted by
     # an org admin; a missing graph scope returns empty results, not an error.
@@ -346,7 +343,7 @@ app:
     architecture: arm64
   id: ari:cloud:ecosystem::app/16d59433-18a8-4909-b191-72b2c4e2c057
   # Jira is where the app lives; it can also be connected to Confluence on the same site, to read
-  # the team's product requirements and comment on them when work is accepted.
+  # the team's product requirements (and, through the Rovo agent, update them with the user).
   compatibility:
     jira:
       required: true

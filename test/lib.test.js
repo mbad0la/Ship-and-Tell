@@ -7,13 +7,13 @@ import { decideGate, shouldCloseOnReject, shouldMergeOnAccept, REJECTED_PR_COMME
 import { parseDraft, parseRefinement, findIssueKey } from '../src/lib/draft-parse.js';
 import { shouldTrackPush, shouldPropose, shouldStart, canRewrite, encodeBranch, buildPrRemoteLink, addPusher, buildSourceFooter, toJiraDate } from '../src/lib/work-rules.js';
 import {
-  buildRetroJql, addHistoryEvent, adfToText, decisionNote, toRetroIssue, allRequirementSpaces, toCatalogueEntry,
+  buildRetroJql, buildAcceptedJql, addHistoryEvent, adfToText, decisionNote, toRetroIssue, allRequirementSpaces, toCatalogueEntry,
 } from '../src/lib/retro-rules.js';
 import { withRetry } from '../src/lib/retry.js';
 import { decideReadiness, decideReadyMove, latestPerWorkflow, isAccepted } from '../src/lib/review-rules.js';
 import {
   htmlToText, selectRequirementPages, buildRequirementsContext, parseProduct, parseEngineering, describeAsText,
-  buildDescriptionDoc, buildRequirementComment, jiraIssueUrl, pagesToComment,
+  buildDescriptionDoc,
   parseSpaceList, parseRepoSpaces, spacesForRepo, keywords, changeSignals, orderRequirements,
 } from '../src/lib/product-rules.js';
 
@@ -401,16 +401,6 @@ test('description: empty sections are left out', () => {
   assert.equal(describeAsText({ userImpact: 'Users see X.', behaviours: [{ text: 'X happens' }] }, ['Adds X']), 'Users see X.\n- X happens\n- Adds X');
 });
 
-test('write-back: the requirement comment links the ticket and is escaped', () => {
-  const url = jiraIssueUrl('https://example.atlassian.net/wiki/spaces/TT/pages/11', 'SHIP-42');
-  assert.equal(url, 'https://example.atlassian.net/browse/SHIP-42');
-  const html = buildRequirementComment({ issueKey: 'SHIP-42', issueUrl: url, summary: 'Add <dark> theme & toggle', relation: 'Delivers "low-light"' });
-  assert.match(html, /<a href="https:\/\/example.atlassian.net\/browse\/SHIP-42">SHIP-42<\/a> Add &lt;dark&gt; theme &amp; toggle/);
-  assert.match(html, /Delivers &quot;low-light&quot;/);
-  assert.deepEqual(pagesToComment([{ id: '11' }, { id: '12' }], ['11']), [{ id: '12' }]);
-  assert.deepEqual(pagesToComment(undefined, undefined), []);
-});
-
 // --- Several spaces ---
 
 test('spaces: lists, root pages, and per-repo mappings', () => {
@@ -557,43 +547,36 @@ test('agent: every configured requirement space once, and short catalogue entrie
 // ── Updating requirements from delivered work ──────────────────────────────
 
 import {
-  parseDeliveryComment, toDeliveredPage, rankDeliveredPages, markdownToStorage, parseIssueKeys, versionMessage,
+  acceptedAt, deliveriesByPage, toDeliveredPage, rankDeliveredPages, markdownToStorage, parseIssueKeys, versionMessage,
   updatedBody, validateWrite, writeErrorMessage, MAX_CONTENT_CHARS,
 } from '../src/lib/requirement-update-rules.js';
 
-test('requirement updates: the app reads its own acceptance comments back', () => {
-  const html = buildRequirementComment({
-    issueKey: 'SHIP-31', issueUrl: 'https://x.atlassian.net/browse/SHIP-31', summary: 'Dark theme & toggle', relation: 'Delivers the theming requirement.',
-  });
-  assert.deepEqual(parseDeliveryComment(html), {
-    issueKey: 'SHIP-31', issueUrl: 'https://x.atlassian.net/browse/SHIP-31', summary: 'Dark theme & toggle', relation: 'Delivers the theming requirement.',
-  });
-  const bare = buildRequirementComment({ issueKey: 'SHIP-2', issueUrl: 'u', summary: 'S' });
-  assert.equal(parseDeliveryComment(bare).relation, null);
-  // People's comments, even ones that look similar, aren't deliveries.
-  assert.equal(parseDeliveryComment('<p><strong>Accepted:</strong> <a href="u">SHIP-9</a> mine</p>'), null);
-  assert.equal(parseDeliveryComment('<p>Nice work</p>'), null);
-  // As Confluence stores it: typographic characters become named entities.
-  const stored = '<p><strong>Accepted:</strong> <a href="https://x/browse/SHIP-28">SHIP-28</a> Block self-approval</p>' +
-    '<p>Adds to &quot;restricts Proposed &rarr; Accepted&quot;</p><p><em>Added by Ship-and-Tell when the work was accepted.</em></p>';
-  assert.equal(parseDeliveryComment(stored).relation, 'Adds to "restricts Proposed → Accepted"');
+test('requirement updates: when a ticket was accepted, from its review history or Jira', () => {
+  const receipt = { history: [{ type: 'accepted', at: '2026-12-01T00:00:00Z' }, { type: 'blocked', at: 'x' }, { type: 'accepted', at: '2026-12-05T00:00:00Z' }] };
+  assert.equal(acceptedAt(receipt, '2026-12-09T00:00:00.000+0000'), '2026-12-05T00:00:00.000Z');
+  // Accepted before the history was kept: Jira's status category change date.
+  assert.equal(acceptedAt({ history: [] }, '2026-12-09T10:00:00.000+0000'), '2026-12-09T10:00:00.000Z');
+  assert.equal(acceptedAt(null, undefined), null);
+  assert.equal(acceptedAt(null, 'not a date'), null);
 });
 
-test('requirement updates: deliveries per page, new ones flagged, pages ranked', () => {
-  const comment = (key, createdAt) => ({ createdAt, storage: buildRequirementComment({ issueKey: key, issueUrl: 'u', summary: `${key} work` }) });
+test('requirement updates: accepted tickets grouped by the pages their receipts relate them to', () => {
+  const tickets = [
+    { key: 'SHIP-3', summary: 'Three', acceptedAt: '2026-12-20T00:00:00.000Z', related: [{ id: '11', title: 'Theming', url: 'u11', relation: 'adds dark mode' }, { id: '12', title: 'Gate' }] },
+    { key: 'SHIP-1', summary: 'One', acceptedAt: '2026-12-01T00:00:00.000Z', related: [{ id: 11, title: 'Theming' }, { id: 11, title: 'Theming' }] },
+    { key: 'SHIP-4', summary: 'Four', acceptedAt: null, related: [] },
+  ];
+  const byPage = deliveriesByPage(tickets);
+  assert.deepEqual([...byPage.keys()], ['11', '12']);
+  assert.deepEqual(byPage.get('11').deliveries.map((d) => [d.issueKey, d.relation]), [['SHIP-1', null], ['SHIP-3', 'adds dark mode']]);
+  assert.deepEqual([...deliveriesByPage(tickets, { since: '2026-12-15T00:00:00.000Z' }).get('11').deliveries.map((d) => d.issueKey)], ['SHIP-3']);
+
   const page = { id: '11', title: 'Theming', url: 'u', spaceKey: 'SAT', spaceName: 'Ship and Tell', lastUpdated: '2026-12-10T00:00:00Z', text: 'x'.repeat(5000) };
-  const out = toDeliveredPage(page, [
-    comment('SHIP-3', '2026-12-20T00:00:00Z'),
-    comment('SHIP-1', '2026-12-01T00:00:00Z'),
-    comment('SHIP-3', '2026-12-21T00:00:00Z'), // the same ticket twice counts once
-    { createdAt: '2026-12-22T00:00:00Z', storage: '<p>Someone else</p>' },
-  ]);
+  const out = toDeliveredPage(page, byPage.get('11').deliveries);
   assert.deepEqual(out.deliveries.map((d) => [d.issueKey, d.newSinceLastEdit]), [['SHIP-1', false], ['SHIP-3', true]]);
   assert.equal(out.newDeliveries, 1);
+  assert.equal(out.space, 'Ship and Tell');
   assert.ok(out.currentText.length <= 4001 && out.currentText.endsWith('…'));
-
-  const recent = toDeliveredPage(page, [comment('SHIP-1', '2026-12-01T00:00:00Z'), comment('SHIP-3', '2026-12-20T00:00:00Z')], { since: '2026-12-15T00:00:00Z' });
-  assert.deepEqual(recent.deliveries.map((d) => d.issueKey), ['SHIP-3']);
 
   const ranked = rankDeliveredPages([
     { id: 'a', newDeliveries: 0, deliveries: [{}] },
@@ -601,6 +584,11 @@ test('requirement updates: deliveries per page, new ones flagged, pages ranked',
     { id: 'c', newDeliveries: 0, deliveries: [] },
   ]);
   assert.deepEqual(ranked.map((p) => p.id), ['b', 'a']);
+});
+
+test('requirement updates: the accepted-tickets JQL uses every accepted status', () => {
+  assert.equal(buildAcceptedJql({ projectKey: 'SHIP', accepted: ['Accepted', 'Done "final"'] }),
+    'project = "SHIP" AND status in ("Accepted", "Done \\"final\\"") ORDER BY updated DESC');
 });
 
 test('requirement updates: agreed markdown becomes Confluence storage format, escaped', () => {

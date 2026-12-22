@@ -2,13 +2,11 @@
  * Pure helpers for updating product requirements from delivered work (the Rovo agent's
  * "update requirements" job). No Forge imports, so they can be unit tested.
  *
- * The flow: Ship-and-Tell comments on a requirement page whenever a PM accepts work related to it
- * (see buildRequirementComment in product-rules.js). The agent finds those comments, discusses the
- * new text with the person chatting, and only then writes it: an update creates a new page
- * version (so it can be restored from the page history), and a new page is a draft by default.
+ * The flow: every ticket's receipt names the requirement pages the work relates to, and how. The
+ * agent groups the accepted tickets by page, discusses the new text with the person chatting, and
+ * only then writes it: an update creates a new page version (so it can be restored from the page
+ * history), and a new page is a draft by default. Nothing is written to Confluence on acceptance.
  */
-
-import { htmlToText } from './product-rules.js';
 
 // Keep what the agent writes in one call to a sensible size for a requirements page.
 export const MAX_CONTENT_CHARS = 20000;
@@ -16,59 +14,60 @@ export const MAX_TITLE_CHARS = 255;
 // How much of each page's current text the agent gets, to discuss changes against.
 export const PAGE_TEXT_CHARS = 4000;
 
-// Storage format → one line of text, entities decoded (Confluence stores "→" as &rarr;, and so on).
-const stripTags = (value = '') => htmlToText(value).replace(/\s+/g, ' ').trim();
-const decode = (value = '') => htmlToText(value);
-
 const escapeHtml = (value = '') =>
   String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
-// The footnote every acceptance comment ends with; it's how the app's own comments are recognised.
-const COMMENT_MARKER = 'Added by Ship-and-Tell when the work was accepted';
-const ACCEPTED_LINE = /<strong>Accepted:<\/strong>\s*<a href="([^"]*)">([^<]+)<\/a>\s*([\s\S]*?)<\/p>/;
+/**
+ * When a ticket was accepted: the latest "accepted" event in its receipt's review history, else
+ * when Jira last moved it into its status category (tickets accepted before the history existed).
+ * @param {{ history?: { type: string, at?: string }[] } | null} receipt
+ * @param {string} [statusChangedAt] the issue's statuscategorychangedate
+ */
+export const acceptedAt = (receipt, statusChangedAt) => {
+  const events = (receipt?.history || []).filter((event) => event.type === 'accepted' && event.at);
+  const at = events.length ? events[events.length - 1].at : statusChangedAt;
+  if (!at) return null;
+  const date = new Date(at);
+  return Number.isNaN(date.getTime()) ? null : date.toISOString();
+};
 
 /**
- * Read an acceptance comment back (storage format): which ticket, its summary, and how it relates
- * to the page. Anything that isn't one of the app's acceptance comments gives null.
- * @param {string} storageHtml
- * @returns {{ issueKey: string, issueUrl: string, summary: string, relation: string|null } | null}
+ * Accepted tickets grouped by the requirement pages their receipts relate them to.
+ * @param {{ key: string, summary: string, acceptedAt: string|null, related: { id: string, title: string, url?: string, relation?: string }[] }[]} tickets
+ * @param {{ since?: string }} [options] only tickets accepted on or after this ISO date
+ * @returns {Map<string, { id: string, title: string, url: string|null, deliveries: { issueKey: string, summary: string, relation: string|null, acceptedAt: string|null }[] }>}
  */
-export const parseDeliveryComment = (storageHtml = '') => {
-  if (!storageHtml.includes(COMMENT_MARKER)) return null;
-  const match = storageHtml.match(ACCEPTED_LINE);
-  if (!match) return null;
-  // Paragraphs after the "Accepted" line, minus the footnote, are the relation.
-  const rest = storageHtml.slice(match.index + match[0].length);
-  const relation = [...rest.matchAll(/<p>([\s\S]*?)<\/p>/g)]
-    .map((p) => stripTags(p[1]))
-    .filter((text) => text && !text.includes(COMMENT_MARKER))
-    .join(' ');
-  return { issueKey: stripTags(match[2]), issueUrl: decode(match[1]), summary: stripTags(match[3]), relation: relation || null };
+export const deliveriesByPage = (tickets = [], { since } = {}) => {
+  const pages = new Map();
+  for (const ticket of tickets) {
+    if (since && (!ticket.acceptedAt || ticket.acceptedAt < since)) continue;
+    for (const page of ticket.related || []) {
+      if (!page?.id) continue;
+      const id = String(page.id);
+      if (!pages.has(id)) pages.set(id, { id, title: page.title, url: page.url || null, deliveries: [] });
+      const entry = pages.get(id);
+      if (entry.deliveries.some((d) => d.issueKey === ticket.key)) continue;
+      entry.deliveries.push({ issueKey: ticket.key, summary: ticket.summary, relation: page.relation || null, acceptedAt: ticket.acceptedAt });
+    }
+  }
+  for (const entry of pages.values()) {
+    entry.deliveries.sort((a, b) => String(a.acceptedAt).localeCompare(String(b.acceptedAt)));
+  }
+  return pages;
 };
 
 /**
  * A requirement page with the work delivered against it, for the agent. A delivery is "new" when it
  * was accepted after the page was last edited, i.e. the page doesn't reflect it yet.
  *
- * @param {{ id: string, title: string, url: string, spaceKey: string, spaceName: string, lastUpdated?: string, text?: string }} page
- * @param {{ createdAt?: string, storage: string }[]} comments the page's footer comments
- * @param {{ since?: string }} [options] only count deliveries accepted on or after this ISO date
+ * @param {{ id: string, title: string, url: string, spaceKey: string, spaceName: string, lastUpdated?: string, text?: string }} page the page as it is now
+ * @param {{ issueKey: string, summary: string, relation: string|null, acceptedAt: string|null }[]} deliveries
  */
-export const toDeliveredPage = (page, comments = [], { since } = {}) => {
-  const deliveries = [];
-  const seen = new Set();
-  for (const comment of comments) {
-    const parsed = parseDeliveryComment(comment.storage);
-    if (!parsed || seen.has(parsed.issueKey)) continue;
-    if (since && comment.createdAt && comment.createdAt < since) continue;
-    seen.add(parsed.issueKey);
-    deliveries.push({
-      ...parsed,
-      acceptedAt: comment.createdAt || null,
-      newSinceLastEdit: Boolean(page.lastUpdated && comment.createdAt && comment.createdAt > page.lastUpdated),
-    });
-  }
-  deliveries.sort((a, b) => String(a.acceptedAt).localeCompare(String(b.acceptedAt)));
+export const toDeliveredPage = (page, deliveries = []) => {
+  const marked = deliveries.map((d) => ({
+    ...d,
+    newSinceLastEdit: Boolean(page.lastUpdated && d.acceptedAt && d.acceptedAt > page.lastUpdated),
+  }));
   const text = page.text || '';
   return {
     id: page.id,
@@ -77,8 +76,8 @@ export const toDeliveredPage = (page, comments = [], { since } = {}) => {
     spaceKey: page.spaceKey,
     url: page.url,
     lastUpdated: page.lastUpdated || null,
-    newDeliveries: deliveries.filter((d) => d.newSinceLastEdit).length,
-    deliveries,
+    newDeliveries: marked.filter((d) => d.newSinceLastEdit).length,
+    deliveries: marked,
     currentText: text.length > PAGE_TEXT_CHARS ? `${text.slice(0, PAGE_TEXT_CHARS)}…` : text,
   };
 };

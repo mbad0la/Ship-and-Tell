@@ -23,6 +23,13 @@ export const buildRetroJql = ({ projectKey, sprintId, days }) => {
   };
 };
 
+/**
+ * The project's accepted tickets, most recently changed first, for the agent's "update
+ * requirements" job. Accepted is final, so every ticket in an accepted status counts.
+ */
+export const buildAcceptedJql = ({ projectKey, accepted = ['Accepted'] }) =>
+  `project = "${projectKey}" AND status in (${accepted.map((name) => `"${String(name).replace(/"/g, '\\"')}"`).join(', ')}) ORDER BY updated DESC`;
+
 // --- Review history on the receipt ---
 
 /** How many review events a receipt keeps; older ones are dropped first. */
