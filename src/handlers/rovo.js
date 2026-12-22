@@ -201,7 +201,7 @@ export const createRequirementPage = async (payload) => {
     return {
       created: true,
       title: String(payload.title).trim(),
-      url: page.url,
+      url: page.url.startsWith('http') ? page.url : `${found.base}${page.url}`,
       status: draft ? 'draft (only you can see it until you publish it)' : 'published',
     };
   } catch (error) {

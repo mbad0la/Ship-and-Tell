@@ -573,6 +573,10 @@ test('requirement updates: the app reads its own acceptance comments back', () =
   // People's comments, even ones that look similar, aren't deliveries.
   assert.equal(parseDeliveryComment('<p><strong>Accepted:</strong> <a href="u">SHIP-9</a> mine</p>'), null);
   assert.equal(parseDeliveryComment('<p>Nice work</p>'), null);
+  // As Confluence stores it: typographic characters become named entities.
+  const stored = '<p><strong>Accepted:</strong> <a href="https://x/browse/SHIP-28">SHIP-28</a> Block self-approval</p>' +
+    '<p>Adds to &quot;restricts Proposed &rarr; Accepted&quot;</p><p><em>Added by Ship-and-Tell when the work was accepted.</em></p>';
+  assert.equal(parseDeliveryComment(stored).relation, 'Adds to "restricts Proposed → Accepted"');
 });
 
 test('requirement updates: deliveries per page, new ones flagged, pages ranked', () => {

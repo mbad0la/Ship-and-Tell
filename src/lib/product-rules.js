@@ -32,7 +32,12 @@ export const LIMITS = {
   lineChars: 240,
 };
 
-const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+// Named entities Confluence uses in storage format (it stores typographic characters this way).
+const ENTITIES = {
+  amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ',
+  rarr: '→', larr: '←', harr: '↔', mdash: '—', ndash: '–', hellip: '…', middot: '·', bull: '•', times: '×',
+  lsquo: '‘', rsquo: '’', ldquo: '“', rdquo: '”', laquo: '«', raquo: '»', copy: '©', reg: '®', trade: '™',
+};
 
 /** Confluence storage format (XHTML) → plain text, keeping line breaks between blocks. */
 export const htmlToText = (html = '') =>

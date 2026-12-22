@@ -8,15 +8,17 @@
  * version (so it can be restored from the page history), and a new page is a draft by default.
  */
 
+import { htmlToText } from './product-rules.js';
+
 // Keep what the agent writes in one call to a sensible size for a requirements page.
 export const MAX_CONTENT_CHARS = 20000;
 export const MAX_TITLE_CHARS = 255;
 // How much of each page's current text the agent gets, to discuss changes against.
 export const PAGE_TEXT_CHARS = 4000;
 
-const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'", apos: "'", nbsp: ' ' };
-const decode = (value = '') => value.replace(/&(amp|lt|gt|quot|#39|apos|nbsp);/g, (match, name) => ENTITIES[name]);
-const stripTags = (value = '') => decode(value.replace(/<[^>]+>/g, '')).replace(/\s+/g, ' ').trim();
+// Storage format → one line of text, entities decoded (Confluence stores "→" as &rarr;, and so on).
+const stripTags = (value = '') => htmlToText(value).replace(/\s+/g, ' ').trim();
+const decode = (value = '') => htmlToText(value);
 
 const escapeHtml = (value = '') =>
   String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');

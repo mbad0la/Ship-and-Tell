@@ -24,10 +24,12 @@ const confluence = async (path, options = {}, { asUser = false } = {}) => {
   return text ? JSON.parse(text) : null;
 };
 
-/** A space by key ({ id, key, name }), or null when it doesn't exist or can't be seen. */
+/** A space by key ({ id, key, name, base }), or null when it doesn't exist or can't be seen. */
 export const findSpace = async (key, as = {}) => {
   const spaces = await confluence(route`/wiki/api/v2/spaces?keys=${key}&limit=1`, {}, as);
-  return spaces?.results?.[0] || null;
+  const space = spaces?.results?.[0];
+  // The site's wiki URL comes with the list, for building links to pages in the space.
+  return space ? { ...space, base: spaces?._links?.base || '' } : null;
 };
 
 // Enough for a requirements space; anything beyond is ignored rather than paged forever.
