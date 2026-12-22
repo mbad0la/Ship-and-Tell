@@ -1,11 +1,12 @@
 import { refreshGate } from '../lib/gate';
 import { shouldCloseOnReject, shouldMergeOnAccept, REJECTED_PR_COMMENT } from '../lib/gate-rules';
 import { closePr, commentOnPr } from '../lib/github';
-import { addComment, getStatusInfo } from '../lib/jira';
+import { addComment, getStatusInfo, getRecentComments, appendReceiptHistory } from '../lib/jira';
 import { addPageComment } from '../lib/confluence';
 import { buildRequirementComment, jiraIssueUrl, pagesToComment } from '../lib/product-rules';
 import { isAccepted } from '../lib/review-rules';
 import { statusNames } from '../lib/config';
+import { decisionNote } from '../lib/retro-rules';
 import { checkReadiness, mergeAccepted } from '../lib/readiness';
 import { getWork, getWorkKeysForIssue, saveWork } from '../lib/store';
 
@@ -24,7 +25,12 @@ export const issueUpdated = async (event) => {
 
   const keys = await getWorkKeysForIssue(event.issue.key);
   if (keys.length === 0) return;
-  const accepted = isAccepted((await getStatusInfo(event.issue.key))?.name, statusNames());
+  const names = statusNames();
+  const status = (await getStatusInfo(event.issue.key))?.name;
+  const accepted = isAccepted(status, names);
+  const rejected = status?.toLowerCase() === names.rejected.toLowerCase();
+  if (accepted || rejected) await recordDecision(event.issue.key, accepted ? 'accepted' : 'rejected');
+
   for (const key of keys) {
     const record = await getWork(key);
     // Stale index entries are ignored; refreshGate skips branches without an open PR.
@@ -34,6 +40,21 @@ export const issueUpdated = async (event) => {
     if (shouldCloseOnReject(decision, record)) await closeRejectedPr(key, record);
     if (shouldMergeOnAccept(decision, record)) await mergeAcceptedPr(key, record);
     if (accepted) await commentOnRequirements(key);
+  }
+};
+
+/**
+ * Keep the PM's decision on the receipt, with their latest comment as the note (PMs often say why
+ * when they reject). The agent uses it to explain rejections in a retro. A failure is logged only:
+ * it must never get in the way of the merge or the PR being closed.
+ */
+const recordDecision = async (issueKey, type) => {
+  const at = new Date().toISOString();
+  try {
+    const note = decisionNote(await getRecentComments(issueKey), at);
+    await appendReceiptHistory(issueKey, { type, ...(note ? { note } : {}), at });
+  } catch (error) {
+    console.warn(`Could not record the ${type} decision on ${issueKey}: ${error.message}`);
   }
 };
 
