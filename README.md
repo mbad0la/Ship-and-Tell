@@ -190,6 +190,16 @@ To share your copy with other sites, deploy to **production** (`forge deploy -e 
 developer console (*Distribution → Sharing*); that gives you an installation link. Production also keeps the app
 alive: from 1 February 2027, development and staging deployments expire.
 
+## Quick start
+
+1. Install the app on your Jira site (`forge deploy` then `forge install`, see below).
+2. Open **Jira settings → Apps → Ship-and-Tell** and fill in the **Settings** tab: the Jira project key, a GitHub
+   token and a webhook secret.
+3. Add a GitHub webhook to each repo with the URL from the **Status** tab and the same secret.
+4. Check the **Status** tab is all green, then push a branch: its ticket appears on the board.
+
+The sections below explain each step in detail.
+
 ## Setup
 
 ### 1. Jira project
