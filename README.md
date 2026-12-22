@@ -79,6 +79,7 @@ create two tickets.
 | Product view: requirements in, ticket description and requirement comments out | `src/lib/confluence.js`, `src/lib/product-rules.js`, `src/lib/drafter.js` |
 | On merge: usage from commit trailers (and a comment if merged unaccepted) | `src/handlers/finalise.js`, `src/lib/trailers.js` |
 | Issue panel (UI Kit) | `src/frontend/index.jsx`, `src/handlers/resolver.js` |
+| Admin page: settings, status, setup guide (UI Kit) | `src/frontend/admin.jsx`, `src/handlers/admin.js`, `src/lib/settings.js`, `src/lib/settings-rules.js` |
 | Rovo retro agent + action | `manifest.yml`, `src/handlers/rovo.js` |
 | Branch ↔ PR ↔ issue links (Forge KVS) | `src/lib/store.js` |
 | Per-ticket receipt (Jira issue property `ship-and-tell-receipt`) | `src/lib/jira.js` |
@@ -104,7 +105,20 @@ create two tickets.
 npm install
 forge deploy -e development
 forge install -e development            # choose Jira and your site
+```
 
+Then open **Jira settings → Apps → Ship-and-Tell** (Jira admins only). The admin page has three tabs:
+
+- **Settings:** the Jira project key, status names, GitHub token and webhook secret, merge method, requirement
+  spaces and drafting model. Values saved here are kept in the app's storage and take priority over Forge
+  variables; they apply to the next event, with no redeploy. Secrets are write-only (encrypted, never shown again).
+- **Status:** live checks of the project, workflow statuses, start date field, GitHub token and webhook secret, and
+  the webhook URL to paste into GitHub.
+- **Setup guide:** the steps below, in short.
+
+Forge variables still work, for scripted setups or as defaults (saved settings override them):
+
+```sh
 forge variables set -e development JIRA_PROJECT_KEY SHIP
 # Encrypted values can't be passed as arguments: omit the value and the CLI prompts for it.
 # GITHUB_TOKEN: fine-grained personal access token, see "GitHub token" below.

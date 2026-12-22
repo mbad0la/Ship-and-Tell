@@ -81,3 +81,6 @@ export const closePr = (owner, repo, number) =>
  */
 export const mergePr = (owner, repo, number, sha, method) =>
   github(`/repos/${owner}/${repo}/pulls/${number}/merge`, { method: 'PUT', body: JSON.stringify({ sha, merge_method: method }) });
+
+/** Is the token accepted by GitHub at all? (Fine-grained tokens don't report their permissions.) */
+export const checkToken = () => github('/rate_limit');
