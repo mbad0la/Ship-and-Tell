@@ -123,7 +123,7 @@ step 5), `IN_PROGRESS_STATUS`, `PROPOSED_STATUS`, `BLOCKED_STATUS`, `REJECTED_ST
 
 ### What's visible on GitHub
 
-On public repositories anyone can see a PR's checks, so the check is deliberately generic: it's called
+On public repositories anyone can see a PR's checks (and the PM's approval decision reflected in them), so the check is deliberately generic: it's called
 `review/approval` and only says *Preparing review*, *Updating review…*, *Waiting for approval*, *Approved* or
 *Not approved*. A rejected PR's closing comment is just as neutral: *Closed: not approved in review.* Ticket keys,
 Jira and the approval workflow only appear in Jira.
