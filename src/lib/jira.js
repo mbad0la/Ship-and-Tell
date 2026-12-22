@@ -165,7 +165,7 @@ export const updateReceipt = async (issueKey, patch) => {
  * Id of the start date field: the configured id, or the date field with the configured name
  * (custom field ids differ per site). Null if there's no such field.
  */
-const findStartDateField = async () => {
+export const findStartDateField = async () => {
   if (config.startDateFieldId()) return config.startDateFieldId();
   const name = config.startDateFieldName().toLowerCase();
   const fields = (await jira(route`/rest/api/3/field`)) || [];

@@ -31,6 +31,16 @@ modules:
       title: Ship-and-Tell
       icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
 
+  # ── Admin ─────────────────────────────────────────────────────────────
+  # Jira settings → Apps → Ship-and-Tell: settings, status checks and the setup guide (Jira admins only).
+  jira:adminPage:
+    - key: ship-and-tell-admin
+      resource: admin
+      resolver:
+        function: admin-resolver
+      render: native
+      title: Ship-and-Tell
+
   # ── GitHub ingress ────────────────────────────────────────────────────
   # Public URL that GitHub's push and pull_request webhooks post to. Forge does not
   # authenticate web triggers, so the handler verifies GitHub's HMAC signature.
@@ -142,10 +152,14 @@ modules:
       handler: index.issueUpdated
     - key: get-receipts-fn
       handler: index.getReceipts
+    - key: admin-resolver
+      handler: index.adminHandler
 
 resources:
   - key: main
     path: src/frontend/index.jsx
+  - key: admin
+    path: src/frontend/admin.jsx
 
 permissions:
   # Scopes are a map so the Teamwork Graph scopes can allow offline impersonation: drafting runs in
