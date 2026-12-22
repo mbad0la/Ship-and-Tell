@@ -61,8 +61,16 @@ from it, has exactly one ticket:**
 5. **On merge**, the receipt records the merge and the ticket's link to the PR shows as merged.
    Accepted is the final status, so the ticket doesn't move. If a PR is merged before its ticket was accepted
    (possible where the check isn't enforced), the app comments on the ticket.
-6. **At the retro**, the *Ship-and-Tell Retro* Rovo agent summarises planned vs emergent work, drift, and which
-   product requirements the shipped work served, for a sprint (Scrum) or the last N days (Kanban, 14 by default).
+6. **Ask the Ship-and-Tell agent** (Rovo Chat). It reads the receipts, and the requirement pages, as the user
+   asking, and does four jobs, for a sprint (Scrum) or the last N days (Kanban, 14 by default):
+   - **Retro:** planned vs emergent work, what was blocked and why, what a PM rejected (with their note), and scope
+     that kept growing after acceptance. Each receipt keeps this review history.
+   - **Requirement coverage:** which requirements got accepted work, which got none, and shipped behaviours no
+     requirement covers, grouped into themes.
+   - **Requirement suggestions:** proposed additions to requirement pages, or new pages, for uncovered themes, as text
+     for the PM to review. The agent never edits Confluence.
+   - **Release notes:** customer-facing notes from the accepted tickets' "what changes for users".
+   Team level only: it never ranks or singles out people.
 
 > **AI usage tracking is deprecated.** Earlier versions read AI usage (model, tokens, cost, turns) from commit
 > trailers and showed it on the ticket. It was removed while the way usage is captured settles; it lives in git history
@@ -82,7 +90,7 @@ create two tickets.
 | Product view: requirements in, ticket description and requirement comments out | `src/lib/confluence.js`, `src/lib/product-rules.js`, `src/lib/drafter.js` |
 | On merge: receipt and PR link marked merged (and a comment if merged unaccepted) | `src/handlers/finalise.js` |
 | Issue panel (UI Kit) | `src/frontend/index.jsx`, `src/handlers/resolver.js` |
-| Rovo retro agent + action | `manifest.yml`, `src/handlers/rovo.js` |
+| Rovo agent *Ship-and-Tell* + actions `get-receipts`, `get-requirements` | `manifest.yml`, `src/handlers/rovo.js`, `src/lib/retro-rules.js` |
 | Branch ↔ PR ↔ issue links (Forge KVS) | `src/lib/store.js` |
 | Per-ticket receipt (Jira issue property `ship-and-tell-receipt`) | `src/lib/jira.js` |
 
@@ -213,7 +221,7 @@ The main flow is wired up from end to end. Open TODOs are marked in the code (`g
 - Better matching of existing tickets (Teamwork Graph)
 - Cache a summary of the requirements, refreshed when a page changes, instead of sending the pages on every push
 - Read the Jira project's linked Confluence spaces from Teamwork Graph instead of configuring them (needs the graph scopes and a user-context lookup)
-- Requirement coverage in the retro: accepted work that was covered by requirements vs not
+- Record why a PM rejected work in a structured way (today the note is their latest comment, if any)
 - Link from the commit status to a filtered Jira view; paginate sprint receipts
 - Atlassian MCP "draft a ticket at plan time" step (MCP bonus track)
 

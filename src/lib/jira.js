@@ -1,5 +1,6 @@
 import api, { route } from '@forge/api';
 import { config, RECEIPT_PROPERTY, PROPOSED_LABEL } from './config';
+import { addHistoryEvent } from './retro-rules';
 
 /**
  * Jira REST helpers. Everything here runs in the background (queue consumers, triggers),
@@ -174,4 +175,19 @@ export const setStartDateIfEmpty = async (issueKey, date) => {
   if (issue?.fields?.[fieldId]) return { set: false, reason: 'already set' };
   await jira(route`/rest/api/3/issue/${issueKey}`, { method: 'PUT', body: JSON.stringify({ fields: { [fieldId]: date } }) });
   return { set: true };
+};
+
+/**
+ * Add a review event (blocked, accepted, rejected, scope changed) to the ticket's receipt.
+ * See addHistoryEvent for the event shapes.
+ */
+export const appendReceiptHistory = async (issueKey, event) => {
+  const current = (await getReceipt(issueKey)) || {};
+  await updateReceipt(issueKey, { history: addHistoryEvent(current.history, event) });
+};
+
+/** The ticket's most recent comments, newest first (used for the note on a PM's decision). */
+export const getRecentComments = async (issueKey, max = 10) => {
+  const result = await jira(route`/rest/api/3/issue/${issueKey}/comment?orderBy=-created&maxResults=${max}`);
+  return result?.comments || [];
 };
