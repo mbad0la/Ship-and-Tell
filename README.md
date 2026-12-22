@@ -341,6 +341,17 @@ apps → Ship-and-Tell → Permissions). A missing graph permission gives empty 
 | Branch ↔ PR ↔ issue links (Forge KVS) | `src/lib/store.js` |
 | Per-ticket receipt (Jira issue property `ship-and-tell-receipt`) | `src/lib/jira.js` |
 
+## Troubleshooting
+
+- **A ticket stays In Progress after CI passed.** The CI event may not have reached the app. Mark the PR as draft and
+  then ready again: the app re-checks it. Check `forge logs` for a "Could not queue" line.
+- **Accepting is refused with "New commits were pushed after the downstream check".** The check re-runs on every push;
+  wait a minute, or push again if it keeps failing.
+- **Tickets aren't assigned, or requirements come only from configured spaces.** The Teamwork Graph sometimes answers
+  "permission checks are temporarily unavailable"; the app retries a few times, then drafts without it.
+- **The admin page says the GitHub token is accepted, but merging fails.** Fine-grained tokens don't report their
+  permissions: compare them with the list under *GitHub token*.
+
 ## Development
 
 ```sh
