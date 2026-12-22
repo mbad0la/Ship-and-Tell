@@ -99,7 +99,8 @@ create two tickets.
 - Add the app's **Not the developer (Ship-and-Tell)** condition to the same two transitions (workflow editor →
   transition → Rules → Add rule → Restrict transition). It hides them from the ticket's assignee and from everyone
   who pushed to its branch, so nobody approves their own work, even on a team where developers are also PMs. (This
-  isn't the Jira reporter, which is the app.)
+  isn't the Jira reporter, which is the app.) Members of the Jira and site admin groups (`jira-admins-…`,
+  `site-admins`) are exempt and can approve any ticket.
   Pushers are matched to Atlassian accounts by email (see step 5); a pusher who can't be matched is only caught if
   they're the assignee.
 - Board columns: **In Progress | Blocked | Proposed | Accepted | Rejected**.

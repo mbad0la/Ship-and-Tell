@@ -5,16 +5,18 @@ modules:
   # to Proposed → Accepted and Proposed → Rejected so developers can't approve their own work.
   # (Not the Jira reporter: Ship-and-Tell itself creates the tickets.)
   # Jira evaluates the expression; there is no function call. Tickets without a receipt only
-  # exclude the assignee.
+  # exclude the assignee. Members of the Jira/site admin groups always pass.
   jira:workflowCondition:
     - key: not-the-developer
       name: Not the developer (Ship-and-Tell)
-      description: Hides the transition from the ticket's assignee and from anyone who pushed the work, so someone else has to approve it.
+      description: Hides the transition from the ticket's assignee and from anyone who pushed the work, so someone else has to approve it. Jira and site admins are exempt.
+      # Jira and site administrators are exempt, so an admin can still approve in a pinch.
       expression: >-
-        (issue.assignee == null || issue.assignee.accountId != user.accountId)
-        && (issue.properties['ship-and-tell-receipt'] == null
-            || issue.properties['ship-and-tell-receipt'].developers == null
-            || !issue.properties['ship-and-tell-receipt'].developers.includes(user.accountId))
+        user.groups.some(group => group.startsWith('jira-admins') || group == 'site-admins')
+        || ((issue.assignee == null || issue.assignee.accountId != user.accountId)
+            && (issue.properties['ship-and-tell-receipt'] == null
+                || issue.properties['ship-and-tell-receipt'].developers == null
+                || !issue.properties['ship-and-tell-receipt'].developers.includes(user.accountId)))
       projectTypes:
         - company-managed
         - team-managed
