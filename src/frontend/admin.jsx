@@ -204,7 +204,6 @@ const GuideTab = () => (
 
 const App = () => (
   <Stack space="space.200">
-    <Heading size="large">Ship-and-Tell</Heading>
     <Tabs id="ship-and-tell-admin">
       <TabList>
         <Tab>Settings</Tab>
