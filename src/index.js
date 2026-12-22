@@ -6,7 +6,10 @@ import { githubWebhook as webhook } from './handlers/webhook';
 import { processBranchWork as branchWork } from './handlers/work';
 import { finalisePr as finalise } from './handlers/finalise';
 import { issueUpdated as updated } from './handlers/issueUpdated';
-import { getReceipts as receipts, getRequirementCatalog as requirementCatalog } from './handlers/rovo';
+import {
+  getReceipts as receipts, getRequirementCatalog as requirementCatalog, getDeliveredWork as deliveredWork,
+  updateRequirementPage as updatePage, createRequirementPage as createPage,
+} from './handlers/rovo';
 import { adminHandler as admin } from './handlers/admin';
 
 export const handler = withSettings(panelResolver);
@@ -16,4 +19,7 @@ export const finalisePr = withSettings(finalise);
 export const issueUpdated = withSettings(updated);
 export const getReceipts = withSettings(receipts);
 export const getRequirementCatalog = withSettings(requirementCatalog);
+export const getDeliveredWork = withSettings(deliveredWork);
+export const updateRequirementPage = withSettings(updatePage);
+export const createRequirementPage = withSettings(createPage);
 export const adminHandler = withSettings(admin);

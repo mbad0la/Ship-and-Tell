@@ -553,3 +553,88 @@ test('agent: every configured requirement space once, and short catalogue entrie
   assert.equal(entry.space, 'Ticker Tape');
   assert.equal(entry.lastUpdated, '2026-12-01');
 });
+
+// ── Updating requirements from delivered work ──────────────────────────────
+
+import {
+  parseDeliveryComment, toDeliveredPage, rankDeliveredPages, markdownToStorage, parseIssueKeys, versionMessage,
+  updatedBody, validateWrite, writeErrorMessage, MAX_CONTENT_CHARS,
+} from '../src/lib/requirement-update-rules.js';
+
+test('requirement updates: the app reads its own acceptance comments back', () => {
+  const html = buildRequirementComment({
+    issueKey: 'SHIP-31', issueUrl: 'https://x.atlassian.net/browse/SHIP-31', summary: 'Dark theme & toggle', relation: 'Delivers the theming requirement.',
+  });
+  assert.deepEqual(parseDeliveryComment(html), {
+    issueKey: 'SHIP-31', issueUrl: 'https://x.atlassian.net/browse/SHIP-31', summary: 'Dark theme & toggle', relation: 'Delivers the theming requirement.',
+  });
+  const bare = buildRequirementComment({ issueKey: 'SHIP-2', issueUrl: 'u', summary: 'S' });
+  assert.equal(parseDeliveryComment(bare).relation, null);
+  // People's comments, even ones that look similar, aren't deliveries.
+  assert.equal(parseDeliveryComment('<p><strong>Accepted:</strong> <a href="u">SHIP-9</a> mine</p>'), null);
+  assert.equal(parseDeliveryComment('<p>Nice work</p>'), null);
+});
+
+test('requirement updates: deliveries per page, new ones flagged, pages ranked', () => {
+  const comment = (key, createdAt) => ({ createdAt, storage: buildRequirementComment({ issueKey: key, issueUrl: 'u', summary: `${key} work` }) });
+  const page = { id: '11', title: 'Theming', url: 'u', spaceKey: 'SAT', spaceName: 'Ship and Tell', lastUpdated: '2026-12-10T00:00:00Z', text: 'x'.repeat(5000) };
+  const out = toDeliveredPage(page, [
+    comment('SHIP-3', '2026-12-20T00:00:00Z'),
+    comment('SHIP-1', '2026-12-01T00:00:00Z'),
+    comment('SHIP-3', '2026-12-21T00:00:00Z'), // the same ticket twice counts once
+    { createdAt: '2026-12-22T00:00:00Z', storage: '<p>Someone else</p>' },
+  ]);
+  assert.deepEqual(out.deliveries.map((d) => [d.issueKey, d.newSinceLastEdit]), [['SHIP-1', false], ['SHIP-3', true]]);
+  assert.equal(out.newDeliveries, 1);
+  assert.ok(out.currentText.length <= 4001 && out.currentText.endsWith('…'));
+
+  const recent = toDeliveredPage(page, [comment('SHIP-1', '2026-12-01T00:00:00Z'), comment('SHIP-3', '2026-12-20T00:00:00Z')], { since: '2026-12-15T00:00:00Z' });
+  assert.deepEqual(recent.deliveries.map((d) => d.issueKey), ['SHIP-3']);
+
+  const ranked = rankDeliveredPages([
+    { id: 'a', newDeliveries: 0, deliveries: [{}] },
+    { id: 'b', newDeliveries: 2, deliveries: [{}, {}] },
+    { id: 'c', newDeliveries: 0, deliveries: [] },
+  ]);
+  assert.deepEqual(ranked.map((p) => p.id), ['b', 'a']);
+});
+
+test('requirement updates: agreed markdown becomes Confluence storage format, escaped', () => {
+  const storage = markdownToStorage([
+    '## Delivered',
+    'Traders can switch to a **dark** theme. See [SHIP-31](https://x.atlassian.net/browse/SHIP-31).',
+    '',
+    '- The choice is *remembered*',
+    '- Uses `prefers-color-scheme`',
+    '1. First',
+    '2. Second',
+    '<script>alert(1)</script> & more',
+  ].join('\n'));
+  assert.equal(storage,
+    '<h2>Delivered</h2>' +
+    '<p>Traders can switch to a <strong>dark</strong> theme. See <a href="https://x.atlassian.net/browse/SHIP-31">SHIP-31</a>.</p>' +
+    '<ul><li>The choice is <em>remembered</em></li><li>Uses <code>prefers-color-scheme</code></li></ul>' +
+    '<ol><li>First</li><li>Second</li></ol>' +
+    '<p>&lt;script&gt;alert(1)&lt;/script&gt; &amp; more</p>');
+  // Only http(s) links become links.
+  assert.ok(!markdownToStorage('[x](javascript:alert(1))').includes('<a '));
+});
+
+test('requirement updates: append keeps the page, replace rewrites it; requests are checked', () => {
+  assert.equal(updatedBody('<table>t</table>', '<p>new</p>'), '<table>t</table><p>new</p>');
+  assert.equal(updatedBody('<table>t</table>', '<p>new</p>', 'replace'), '<p>new</p>');
+
+  assert.deepEqual(parseIssueKeys('ship-1, SHIP-2 and SHIP-1'), ['SHIP-1', 'SHIP-2']);
+  assert.deepEqual(parseIssueKeys(undefined), []);
+  assert.equal(versionMessage(['SHIP-1', 'SHIP-2']), 'Updated with Ship-and-Tell from delivered work: SHIP-1, SHIP-2');
+
+  assert.match(validateWrite({ content: '  ' }), /no content/);
+  assert.match(validateWrite({ content: 'x'.repeat(MAX_CONTENT_CHARS + 1) }), /too long/);
+  assert.match(validateWrite({ content: 'x', mode: 'overwrite' }), /append/);
+  assert.match(validateWrite({ content: 'x', needsTitle: true }), /title/);
+  assert.equal(validateWrite({ content: 'x', mode: 'replace' }), null);
+
+  assert.match(writeErrorMessage(403), /permission/);
+  assert.match(writeErrorMessage(409), /changed/);
+  assert.match(writeErrorMessage(500, 'create the page'), /create the page.*500/);
+});

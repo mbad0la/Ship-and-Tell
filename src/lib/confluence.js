@@ -15,9 +15,19 @@ const confluence = async (path, options = {}, { asUser = false } = {}) => {
     ...options,
     headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...options.headers },
   });
-  if (!response.ok) throw new Error(`Confluence request failed: ${response.status} ${await response.text()}`);
+  if (!response.ok) {
+    const error = new Error(`Confluence request failed: ${response.status} ${await response.text()}`);
+    error.status = response.status; // so callers can tell the user what went wrong
+    throw error;
+  }
   const text = await response.text();
   return text ? JSON.parse(text) : null;
+};
+
+/** A space by key ({ id, key, name }), or null when it doesn't exist or can't be seen. */
+export const findSpace = async (key, as = {}) => {
+  const spaces = await confluence(route`/wiki/api/v2/spaces?keys=${key}&limit=1`, {}, as);
+  return spaces?.results?.[0] || null;
 };
 
 // Enough for a requirements space; anything beyond is ignored rather than paged forever.
@@ -28,8 +38,7 @@ const MAX_LIST_REQUESTS = 4;
  * text with a link to each page and the space it came from.
  */
 const getSpaceRequirements = async ({ key, rootId }, as) => {
-  const spaces = await confluence(route`/wiki/api/v2/spaces?keys=${key}&limit=1`, {}, as);
-  const space = spaces?.results?.[0];
+  const space = await findSpace(key, as);
   if (!space) {
     console.warn(`Confluence space ${key} not found, or the app can't see it`);
     return [];
@@ -89,3 +98,63 @@ export const addPageComment = (pageId, storageHtml) =>
     method: 'POST',
     body: JSON.stringify({ pageId: String(pageId), body: { representation: 'storage', value: storageHtml } }),
   });
+
+/**
+ * A page's footer comments, as storage format with when each was made. Used to find the app's
+ * "Accepted" comments (see parseDeliveryComment). Up to 100, which covers a requirement page.
+ */
+export const getPageComments = async (pageId, as = {}) => {
+  const result = await confluence(route`/wiki/api/v2/pages/${pageId}/footer-comments?body-format=storage&limit=100`, {}, as);
+  return (result?.results || []).map((comment) => ({
+    id: String(comment.id),
+    createdAt: comment.version?.createdAt || null,
+    storage: comment.body?.storage?.value || '',
+  }));
+};
+
+/** One page with its body (storage format), version number and space, for updating it. */
+export const getPage = async (pageId, as = {}) => {
+  const page = await confluence(route`/wiki/api/v2/pages/${pageId}?body-format=storage`, {}, as);
+  return {
+    id: String(page.id),
+    title: page.title,
+    spaceId: String(page.spaceId),
+    status: page.status,
+    version: page.version?.number || 1,
+    storage: page.body?.storage?.value || '',
+    url: `${page._links?.base || ''}${page._links?.webui || ''}`,
+  };
+};
+
+/**
+ * Save a new version of a page. Confluence keeps every version, so a change can be restored from
+ * the page history; the message says where it came from.
+ */
+export const updatePage = async ({ id, title, storage, version, message }, as = {}) => {
+  const page = await confluence(route`/wiki/api/v2/pages/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify({
+      id: String(id),
+      status: 'current',
+      title,
+      body: { representation: 'storage', value: storage },
+      version: { number: version + 1, message },
+    }),
+  }, as);
+  return { id: String(page.id), version: page.version?.number, url: `${page._links?.base || ''}${page._links?.webui || ''}` };
+};
+
+/** Create a page in a space, under `parentId` if given. `draft` keeps it unpublished for review. */
+export const createPage = async ({ spaceId, title, storage, parentId, draft = true }, as = {}) => {
+  const page = await confluence(route`/wiki/api/v2/pages`, {
+    method: 'POST',
+    body: JSON.stringify({
+      spaceId: String(spaceId),
+      status: draft ? 'draft' : 'current',
+      title,
+      ...(parentId ? { parentId: String(parentId) } : {}),
+      body: { representation: 'storage', value: storage },
+    }),
+  }, as);
+  return { id: String(page.id), status: page.status, url: `${page._links?.base || ''}${page._links?.webui || ''}` };
+};
