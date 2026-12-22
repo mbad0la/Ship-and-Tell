@@ -57,6 +57,30 @@ export const deliveriesByPage = (tickets = [], { since } = {}) => {
 };
 
 /**
+ * Accepted work no requirement page describes: each ticket's new behaviours that its receipt tagged
+ * "not covered by requirements", with what changes for users. The agent groups these into themes
+ * and proposes an addition to an existing page or a new page for each.
+ *
+ * A behaviour's requirement is a page, null (not covered), or missing (no requirements were
+ * configured when the ticket was written); only null counts as uncovered.
+ *
+ * @param {{ key: string, summary: string, acceptedAt: string|null, userImpact?: string|null, behaviours?: { text: string, requirement?: object|null }[] }[]} tickets
+ * @param {{ since?: string }} [options] only tickets accepted on or after this ISO date
+ */
+export const uncoveredWork = (tickets = [], { since } = {}) =>
+  tickets
+    .filter((ticket) => !since || (ticket.acceptedAt && ticket.acceptedAt >= since))
+    .map((ticket) => ({
+      issueKey: ticket.key,
+      summary: ticket.summary,
+      userImpact: ticket.userImpact || null,
+      acceptedAt: ticket.acceptedAt,
+      behaviours: (ticket.behaviours || []).filter((b) => b && b.requirement === null && b.text).map((b) => b.text),
+    }))
+    .filter((ticket) => ticket.behaviours.length > 0)
+    .sort((a, b) => String(a.acceptedAt).localeCompare(String(b.acceptedAt)));
+
+/**
  * A requirement page with the work delivered against it, for the agent. A delivery is "new" when it
  * was accepted after the page was last edited, i.e. the page doesn't reflect it yet.
  *

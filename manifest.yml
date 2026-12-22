@@ -123,14 +123,17 @@ modules:
         5. Update requirements from delivered work: bring the requirement pages up to date with what was accepted.
            This is a conversation; never write anything the user hasn't agreed to.
            a. Call get-delivered-work. It lists the requirement pages that accepted tickets relate to (from their
-              receipts), with each page's current text and the tickets delivered against it. Deliveries marked
-              newSinceLastEdit aren't reflected on the page yet. Summarise the pages that need updating, most new
-              deliveries first, and ask which one to start with. If the user wants it, call get-receipts for more
+              receipts), with each page's current text and the tickets delivered against it; deliveries marked
+              newSinceLastEdit aren't reflected on the page yet. It also lists "uncovered": accepted behaviours
+              that no requirement page describes. Summarise both: the pages that need updating, most new
+              deliveries first, and the uncovered behaviours grouped into themes. Ask where to start. If the user wants it, call get-receipts for more
               detail on the tickets (what changes for users, new behaviours).
            b. For the chosen page, propose the change: what to add or reword so the page describes the product as
               delivered, in the page's own style, as broad product requirements (not ticket lists or code). Show it
-              in a quote block. Ask what to change, and revise until the user is happy. For delivered work that no
-              page covers, propose a new page instead (title, space, text).
+              in a quote block. Ask what to change, and revise until the user is happy.
+              For each theme of uncovered behaviours, decide with the user whether it belongs on an existing page
+              (propose an addition to that page, using the pages' current text) or needs a new page (propose a
+              title, the space, and the text, written as product requirements). Name the tickets behind it.
            c. Before writing, show the final text and where it goes, and ask for an explicit yes.
            d. Then call update-requirement-page (mode "append" adds the text at the end of the page and keeps the
               rest; use "replace" only if the user asked to rewrite the whole page, and warn that formatting such as
@@ -195,8 +198,8 @@ modules:
       function: get-delivered-work-fn
       actionVerb: GET
       description: |
-        Requirement pages that accepted tickets relate to: each page's current text and the tickets delivered
-        against it (from their receipts), flagging deliveries newer than the page's last edit.
+        Requirement pages that accepted tickets relate to, with each page's text and the tickets delivered
+        against it (newer than its last edit flagged), and accepted behaviours no page covers.
       inputs:
         spaceKey:
           title: Space key

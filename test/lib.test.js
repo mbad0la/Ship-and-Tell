@@ -547,7 +547,7 @@ test('agent: every configured requirement space once, and short catalogue entrie
 // ── Updating requirements from delivered work ──────────────────────────────
 
 import {
-  acceptedAt, deliveriesByPage, toDeliveredPage, rankDeliveredPages, markdownToStorage, parseIssueKeys, versionMessage,
+  acceptedAt, deliveriesByPage, uncoveredWork, toDeliveredPage, rankDeliveredPages, markdownToStorage, parseIssueKeys, versionMessage,
   updatedBody, validateWrite, writeErrorMessage, MAX_CONTENT_CHARS,
 } from '../src/lib/requirement-update-rules.js';
 
@@ -584,6 +584,24 @@ test('requirement updates: accepted tickets grouped by the pages their receipts 
     { id: 'c', newDeliveries: 0, deliveries: [] },
   ]);
   assert.deepEqual(ranked.map((p) => p.id), ['b', 'a']);
+});
+
+test('requirement updates: behaviours no page covers, per accepted ticket', () => {
+  const tickets = [
+    { key: 'SHIP-5', summary: 'Five', acceptedAt: '2026-12-20T00:00:00.000Z', userImpact: 'PMs can export receipts.', behaviours: [
+      { text: 'Export to CSV', requirement: null },
+      { text: 'Gate stays pending', requirement: { id: '12', title: 'Gate' } },
+      { text: 'Untagged', requirement: undefined }, // no requirements were configured: not "uncovered"
+    ] },
+    { key: 'SHIP-2', summary: 'Two', acceptedAt: '2026-12-02T00:00:00.000Z', behaviours: [{ text: 'Old one', requirement: null }] },
+    { key: 'SHIP-6', summary: 'Six', acceptedAt: '2026-12-21T00:00:00.000Z', behaviours: [{ text: 'Covered', requirement: { id: '11' } }] },
+  ];
+  assert.deepEqual(uncoveredWork(tickets), [
+    { issueKey: 'SHIP-2', summary: 'Two', userImpact: null, acceptedAt: '2026-12-02T00:00:00.000Z', behaviours: ['Old one'] },
+    { issueKey: 'SHIP-5', summary: 'Five', userImpact: 'PMs can export receipts.', acceptedAt: '2026-12-20T00:00:00.000Z', behaviours: ['Export to CSV'] },
+  ]);
+  assert.deepEqual(uncoveredWork(tickets, { since: '2026-12-10T00:00:00.000Z' }).map((t) => t.issueKey), ['SHIP-5']);
+  assert.deepEqual(uncoveredWork(undefined), []);
 });
 
 test('requirement updates: the accepted-tickets JQL uses every accepted status', () => {

@@ -46,7 +46,8 @@ are ordinary `action` modules that other agents can use as tools:
   what changes for users, behaviours tagged with the requirement they serve, and review history.
 - `get-requirements`: the configured requirement pages (title, space, link, last updated, excerpt), optionally for one space.
 - `get-delivered-work`: the requirement pages that accepted tickets relate to (from their receipts), with each page's text
-  and the tickets delivered against it, flagging those accepted since the page was last edited.
+  and the tickets delivered against it, flagging those accepted since the page was last edited; and the accepted
+  behaviours no requirement page covers.
 - `update-requirement-page` (`UPDATE`): writes agreed text onto a requirement page as a new page version, appended by
   default.
 - `create-requirement-page` (`CREATE`): a new requirement page with agreed text, as a draft unless the user asks to publish.
@@ -134,7 +135,8 @@ A missing graph permission returns empty results, so the configured spaces are u
      for the PM to review.
    - **Release notes:** customer-facing notes from the accepted tickets' "what changes for users".
    - **Update requirements from delivered work:** the agent groups the accepted tickets by the requirement pages their
-     receipts relate them to, shows which deliveries a page doesn't reflect yet, and drafts the new text *with* the person
+     receipts relate them to, shows which deliveries a page doesn't reflect yet, groups the accepted behaviours no page
+     covers into themes (each becomes an addition to a page or a **new page**), and drafts the new text *with* the person
      chatting. Nothing is written until they approve the final text. It then appends it to the page (or rewrites the
      page, if asked) as a new version that can be restored from the page history, or creates a new page as a draft.
      It writes as that person, only in the configured requirement spaces, and the version message names the tickets.

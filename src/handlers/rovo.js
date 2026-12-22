@@ -4,7 +4,7 @@ import { buildAcceptedJql } from '../lib/retro-rules';
 import { buildRetroJql, toRetroIssue, allRequirementSpaces, toCatalogueEntry } from '../lib/retro-rules';
 import { getRequirements, getPage, updatePage, createPage, findSpace } from '../lib/confluence';
 import {
-  acceptedAt, deliveriesByPage, toDeliveredPage, rankDeliveredPages, markdownToStorage, parseIssueKeys, versionMessage, updatedBody,
+  acceptedAt, deliveriesByPage, uncoveredWork, toDeliveredPage, rankDeliveredPages, markdownToStorage, parseIssueKeys, versionMessage, updatedBody,
   validateWrite, writeErrorMessage,
 } from '../lib/requirement-update-rules';
 
@@ -78,7 +78,7 @@ const MAX_PAGES = 40;
 
 /**
  * get-delivered-work: the requirement pages that accepted tickets relate to, with each page's
- * current text and the tickets delivered against it. Found from the tickets: every receipt names
+ * current text and the tickets delivered against it, plus the accepted behaviours no page covers. Found from the tickets: every receipt names
  * the requirement pages its work relates to, and how. A delivery is "new" when it was accepted
  * after the page was last edited, so those pages are the ones to update first.
  *
@@ -115,6 +115,8 @@ export const getDeliveredWork = async (payload) => {
       summary: issue.fields?.summary,
       acceptedAt: acceptedAt(receipt, issue.fields?.statuscategorychangedate),
       related: receipt?.product?.related || [],
+      userImpact: receipt?.product?.userImpact || null,
+      behaviours: receipt?.product?.behaviours || [],
     };
   });
   const byPage = [...deliveriesByPage(tickets, { since }).values()].slice(0, MAX_PAGES);
@@ -138,12 +140,15 @@ export const getDeliveredWork = async (payload) => {
   }
 
   const ranked = rankDeliveredPages(delivered);
+  // Behaviours no page describes yet: candidates for an addition to a page, or a new page.
+  const uncovered = uncoveredWork(tickets, { since });
   return {
     spaces: spaces.map((space) => space.key),
     period: days ? `last ${days} days` : 'all time',
     acceptedTickets: tickets.length,
     pages: ranked,
-    note: ranked.length ? undefined : 'No accepted ticket relates to a requirement page in these spaces yet.',
+    uncovered,
+    note: ranked.length || uncovered.length ? undefined : 'No accepted ticket relates to a requirement page in these spaces yet.',
   };
 };
 
