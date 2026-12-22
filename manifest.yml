@@ -127,15 +127,32 @@ resources:
     path: src/frontend/index.jsx
 
 permissions:
+  # Scopes are a map so the Teamwork Graph scopes can allow offline impersonation: drafting runs in
+  # the background with no user, and reads the graph as the pusher (src/lib/graph.js).
   scopes:
-    - read:jira-work
-    - write:jira-work
-    - storage:app
+    read:jira-work: {}
+    write:jira-work: {}
+    storage:app: {}
+    # Match a pusher's email to their Atlassian account.
+    read:jira-user: {}
     # Product requirements in Confluence: find the space, read its pages, and comment on the
     # pages that accepted work relates to.
-    - read:space:confluence
-    - read:page:confluence
-    - write:comment:confluence
+    read:space:confluence: {}
+    read:page:confluence: {}
+    write:comment:confluence: {}
+    # Teamwork Graph, read-only: Jira space → its team → the team's Confluence spaces. Granted by
+    # an org admin; a missing graph scope returns empty results, not an error.
+    read:graph:project:jira:
+      allowImpersonation: true
+    read:graph:team:atlassian:
+      allowImpersonation: true
+    read:graph:space:confluence:
+      allowImpersonation: true
+    # Suggested assignee: the team's members, and who owns or edits the related requirement pages.
+    read:graph:user:atlassian:
+      allowImpersonation: true
+    read:graph:page:confluence:
+      allowImpersonation: true
   external:
     fetch:
       backend:
