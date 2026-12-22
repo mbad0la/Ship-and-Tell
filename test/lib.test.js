@@ -3,7 +3,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { verifyGithubSignature, getHeader } from '../src/lib/signature.js';
-import { parseTrailers, summariseUsage } from '../src/lib/trailers.js';
 import { decideGate, shouldCloseOnReject, shouldMergeOnAccept, REJECTED_PR_COMMENT } from '../src/lib/gate-rules.js';
 import { parseDraft, parseRefinement, findIssueKey } from '../src/lib/draft-parse.js';
 import { shouldTrackPush, shouldPropose, shouldStart, canRewrite, encodeBranch, buildPrRemoteLink, addPusher, buildSourceFooter, toJiraDate } from '../src/lib/work-rules.js';
@@ -35,26 +34,6 @@ test('reads headers case-insensitively', () => {
   assert.equal(getHeader({ 'X-GitHub-Event': ['pull_request'] }, 'x-github-event'), 'pull_request');
   assert.equal(getHeader({}, 'x-github-event'), undefined);
 });
-
-test('parses AI trailers from the last paragraph only', () => {
-  const message = 'Fix login\n\nAI-Tokens: 999 in body is ignored\n\nAI-Model: claude-sonnet-5-5\nAI-Tokens: 1200\nAI-Cost: 0.42\nCo-authored-by: x';
-  assert.deepEqual(parseTrailers(message), { model: 'claude-sonnet-5-5', tokens: 1200, cost: 0.42 });
-  assert.deepEqual(parseTrailers('No trailers here'), {});
-  assert.deepEqual(parseTrailers('x\n\nAI-Tokens: lots'), {});
-});
-
-test('summarises usage across commits', () => {
-  const summary = summariseUsage([
-    'a\n\nAI-Model: claude-sonnet-5-5\nAI-Tokens: 1000\nAI-Cost: 1.42\nAI-Turns: 3',
-    'b\n\nAI-Model: claude-haiku-5-5\nAI-Tokens: 500\nAI-Cost: 1.42',
-    'c (human commit)',
-  ]);
-  assert.deepEqual(summary, {
-    tokens: 1500, cost: 2.84, turns: 3,
-    models: ['claude-sonnet-5-5', 'claude-haiku-5-5'], commitsWithUsage: 2,
-  });
-});
-
 
 const names = { inProgress: 'In Progress', proposed: 'Proposed', rejected: 'Rejected', accepted: ['Accepted'] };
 

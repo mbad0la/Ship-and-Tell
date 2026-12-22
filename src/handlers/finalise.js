@@ -1,12 +1,11 @@
-import { listPrCommits } from '../lib/github';
-import { updateReceipt, getReceipt, getStatuses, addComment } from '../lib/jira';
-import { summariseUsage } from '../lib/trailers';
+import { updateReceipt, getStatuses, addComment } from '../lib/jira';
 import { statusNames } from '../lib/config';
 import { linkPr } from './work';
 import { getWorkForPr, saveWork } from '../lib/store';
 
 /**
- * Queue consumer for merged PRs: attach the PR's AI usage (from commit trailers) to its ticket.
+ * Queue consumer for merged PRs: record the merge on the ticket's receipt, mark the branch as
+ * merged and show the PR as merged in the ticket's links.
  *
  * Accepted is the final status, so the ticket isn't moved. If the PR was merged before a PM
  * accepted the ticket (possible where the check isn't enforced), say so on the ticket.
@@ -20,17 +19,7 @@ export const finalisePr = async (event) => {
     return;
   }
 
-  const commits = await listPrCommits(owner, repo, number);
-  const usage = summariseUsage(commits.map((c) => c.commit.message));
-
-  // A ticket can be shared by several PRs, so keep usage per PR and roll it up into a total.
-  const receipt = (await getReceipt(record.issueKey)) || {};
-  const usageByPr = { ...(receipt.usageByPr || {}), [`${owner}/${repo}#${number}`]: usage };
-  await updateReceipt(record.issueKey, {
-    usageByPr,
-    usage: combineUsage(Object.values(usageByPr)),
-    mergedAt: new Date().toISOString(),
-  });
+  await updateReceipt(record.issueKey, { mergedAt: new Date().toISOString() });
 
   // Mark the PR as merged so later status changes on the ticket stop updating its checks.
   await saveWork(found.key, { ...record, mergedAt: new Date().toISOString() });
@@ -45,16 +34,3 @@ export const finalisePr = async (event) => {
     console.warn(`${owner}/${repo}#${number} merged while ${record.issueKey} was ${status}`);
   }
 };
-
-/** Add up usage summaries from several PRs. */
-const combineUsage = (summaries) =>
-  summaries.reduce(
-    (total, u) => ({
-      tokens: total.tokens + u.tokens,
-      cost: Math.round((total.cost + u.cost) * 100) / 100,
-      turns: total.turns + u.turns,
-      models: [...new Set([...total.models, ...u.models])],
-      commitsWithUsage: total.commitsWithUsage + u.commitsWithUsage,
-    }),
-    { tokens: 0, cost: 0, turns: 0, models: [], commitsWithUsage: 0 }
-  );
