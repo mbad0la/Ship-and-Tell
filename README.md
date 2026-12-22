@@ -94,8 +94,15 @@ create two tickets.
 - New tickets should be created in **In Progress** (or have a transition to it). The app moves tickets between
   *In Progress*, *Proposed* and *Blocked*; only a PM moves them to Accepted or Rejected.
 - Restrict *Proposed → Accepted* and *Proposed → Rejected* to a PM project role (rule: "User is in project role").
-  This is the authorisation step; the app doesn't need its own. Remove any global "any status → Accepted/Rejected"
-  transitions, or the restriction can be bypassed.
+  This is the authorisation step. Remove any global "any status → Accepted/Rejected" transitions, or the
+  restriction can be bypassed.
+- Add the app's **Not the developer (Ship-and-Tell)** condition to the same two transitions (workflow editor →
+  transition → Rules → Add rule → Restrict transition). It hides them from the ticket's assignee and from everyone
+  who pushed to its branch, so nobody approves their own work, even on a team where developers are also PMs. (This
+  isn't the Jira reporter, which is the app.) Members of the Jira and site admin groups (`jira-admins-…`,
+  `site-admins`) are exempt and can approve any ticket.
+  Pushers are matched to Atlassian accounts by email (see step 5); a pusher who can't be matched is only caught if
+  they're the assignee.
 - Board columns: **In Progress | Blocked | Proposed | Accepted | Rejected**.
 
 ### 2. Deploy and configure the app

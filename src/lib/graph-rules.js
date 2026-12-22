@@ -165,3 +165,10 @@ export const assignmentComment = ({ owned = [], contributed = [], basis }) => {
   ].filter(Boolean);
   return `Ship-and-Tell assigned this ticket from the Teamwork Graph: on the team that owns this space, the assignee ${parts.join(' and ')}, the requirement pages this work relates to.`;
 };
+
+/**
+ * Add a developer's account id to the list (same array back when it's already there or empty, so
+ * callers can skip a write).
+ */
+export const addDeveloper = (developers = [], accountId) =>
+  accountId && !developers.includes(accountId) ? [...developers, accountId] : developers;
