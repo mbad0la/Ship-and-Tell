@@ -214,8 +214,9 @@ export const setIssueProperty = (issueKey, property, value) =>
 export const linkBlocks = (blockerKey, blockedKey) =>
   jira(route`/rest/api/3/issueLink`, {
     method: 'POST',
-    // For "Blocks", the outward issue is the one that blocks ("blocks"), the inward one is blocked.
-    body: JSON.stringify({ type: { name: 'Blocks' }, outwardIssue: { key: blockerKey }, inwardIssue: { key: blockedKey } }),
+    // Jira shows the inward issue as the one that "blocks" and the outward one as "is blocked by"
+    // (checked on the site: the reverse made the shipped ticket read "blocks" its own test).
+    body: JSON.stringify({ type: { name: 'Blocks' }, inwardIssue: { key: blockerKey }, outwardIssue: { key: blockedKey } }),
   });
 
 /** Each ticket's status name and category key ("new", "indeterminate", "done"); null for missing tickets. */
