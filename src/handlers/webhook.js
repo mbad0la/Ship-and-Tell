@@ -125,8 +125,20 @@ export const githubWebhook = async (request) => {
  * Queue branch work. Events for the same branch run one at a time, so a push and a PR opened
  * moments later can't both create a ticket.
  */
-const pushWork = (body) =>
-  enqueue(() => workQueue.push({ body, concurrency: { key: encodeBranch(`${body.owner}/${body.repo}/${body.branch}`), limit: 1 } }));
+const pushWork = async (body) => {
+  const key = encodeBranch(`${body.owner}/${body.repo}/${body.branch}`);
+  try {
+    return await enqueue(() => workQueue.push({ body, concurrency: { key, limit: 1 } }));
+  } catch (error) {
+    // Forge has rejected some events with a bare "400 Bad Request". Log what was being queued
+    // (never the pusher's email) so the failing shape can be identified.
+    const { pusherEmail, ...shown } = body;
+    console.error(`Could not queue ${body.kind} for ${body.owner}/${body.repo} branch ${body.branch}: ` +
+      `${error.message} (code ${error.errorCode ?? 'none'}, details ${JSON.stringify(error.details ?? null)}); ` +
+      `key length ${key.length}, body ${JSON.stringify(shown).length} chars, fields ${Object.keys(body).join(',')}`);
+    throw error;
+  }
+};
 
 // Errors caused by the event itself: retrying would fail the same way.
 const PERMANENT_ERRORS = [TooManyEventsError, PayloadTooBigError, InvalidPushSettingsError, InvalidQueueNameError];
