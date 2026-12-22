@@ -1,28 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import ForgeReconciler, { Text, Strong, Link, Lozenge, Inline, Stack, Heading, Spinner, SectionMessage } from '@forge/react';
+import ForgeReconciler, { Text, Link, Lozenge, Inline, Stack, Heading, Spinner, SectionMessage } from '@forge/react';
 import { invoke } from '@forge/bridge';
 
 /**
- * Issue panel: the "receipt" for a ticket — which PR shipped it, what shipped,
- * and what the AI agents spent doing it.
+ * Issue panel: the "receipt" for a ticket — where the work came from, which PR shipped it, what
+ * shipped, and the product requirements it relates to.
  */
-
-const formatTokens = (n) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
-
-const Usage = ({ usage }) => {
-  if (!usage) return <Text>AI usage is recorded when the PR merges.</Text>;
-  if (usage.commitsWithUsage === 0) return <Text>No AI usage trailers found on this ticket's commits.</Text>;
-  return (
-    <Stack space="space.050">
-      <Inline space="space.100">
-        <Text><Strong>Cost:</Strong> ${usage.cost.toFixed(2)}</Text>
-        <Text><Strong>Tokens:</Strong> {formatTokens(usage.tokens)}</Text>
-        {usage.turns > 0 && <Text><Strong>Agent turns:</Strong> {usage.turns}</Text>}
-      </Inline>
-      <Text>Models: {usage.models.join(', ') || 'unknown'}</Text>
-    </Stack>
-  );
-};
 
 const App = () => {
   const [receipt, setReceipt] = useState(undefined); // undefined = loading, null = none
@@ -71,11 +54,6 @@ const App = () => {
           ))}
         </Stack>
       )}
-
-      <Stack space="space.050">
-        <Heading size="xsmall">AI usage</Heading>
-        <Usage usage={receipt.usage} />
-      </Stack>
     </Stack>
   );
 };

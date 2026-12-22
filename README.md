@@ -15,7 +15,7 @@ from it, has exactly one ticket:**
 | CI fails, or a reviewer requests changes | Moved to **Blocked**, with the reason in a comment; back to Proposed once fixed |
 | PM accepts | The check turns green and the PR is **merged** (if CI is still green and no changes are requested). The related requirement pages get a comment. **Accepted is final.** |
 | PM rejects | The check turns red and the PR is closed with a neutral comment (the branch is kept, so it can be reopened) |
-| PR merged | Stays Accepted; the AI usage from the commits is attached |
+| PR merged | Stays Accepted; the Jira link to the PR shows as merged |
 
 1. **First push.** If the branch name contains a project key (e.g. `SHIP-12-fix-login`), that ticket is linked.
    Otherwise Claude (via Forge LLMs) reads the commits and diff and either links one open ticket that clearly covers
@@ -27,7 +27,7 @@ from it, has exactly one ticket:**
    tickets, and tickets that existed before the branch, are never rewritten.
 
    **The Product view.** Every draft and refinement also relates the change to the team's broad product
-   requirements, read from Confluence spaces chosen per repo (see step 5). Requirements aren't specs of the change:
+   requirements, read from Confluence spaces chosen per repo (see step 4). Requirements aren't specs of the change:
    Claude works out how the change relates to them, in the same call that writes the ticket. The description
    reads Product first:
 
@@ -58,11 +58,15 @@ from it, has exactly one ticket:**
    for CI is merged once CI passes. A later PR or push on an accepted ticket is never merged without a PM.
    Accepting also leaves a comment on each related requirement page (*Accepted: SHIP-42 …* and how it relates),
    once per page, so the requirements build up a record of what was delivered against them.
-5. **On merge**, the AI usage from the PR's commit trailers (model, tokens, cost, turns) is attached to the ticket.
+5. **On merge**, the receipt records the merge and the ticket's link to the PR shows as merged.
    Accepted is the final status, so the ticket doesn't move. If a PR is merged before its ticket was accepted
    (possible where the check isn't enforced), the app comments on the ticket.
-6. **At the retro**, the *Ship-and-Tell Retro* Rovo agent summarises planned vs emergent work, AI cost and drift, for a
-   sprint (Scrum) or the last N days (Kanban, 14 by default).
+6. **At the retro**, the *Ship-and-Tell Retro* Rovo agent summarises planned vs emergent work, drift, and which
+   product requirements the shipped work served, for a sprint (Scrum) or the last N days (Kanban, 14 by default).
+
+> **AI usage tracking is deprecated.** Earlier versions read AI usage (model, tokens, cost, turns) from commit
+> trailers and showed it on the ticket. It was removed while the way usage is captured settles; it lives in git history
+> if it comes back.
 
 Events for the same branch are processed one at a time, so pushing and opening a PR in quick succession can't
 create two tickets.
@@ -76,12 +80,11 @@ create two tickets.
 | Branch work: start, refine and propose the ticket (queue consumer, 900s timeout) | `src/handlers/work.js`, `src/lib/drafter.js` |
 | Merge gate: ticket status → GitHub commit status | `src/lib/gate.js`, `src/handlers/issueUpdated.js` |
 | Product view: requirements in, ticket description and requirement comments out | `src/lib/confluence.js`, `src/lib/product-rules.js`, `src/lib/drafter.js` |
-| On merge: usage from commit trailers (and a comment if merged unaccepted) | `src/handlers/finalise.js`, `src/lib/trailers.js` |
+| On merge: receipt and PR link marked merged (and a comment if merged unaccepted) | `src/handlers/finalise.js` |
 | Issue panel (UI Kit) | `src/frontend/index.jsx`, `src/handlers/resolver.js` |
 | Rovo retro agent + action | `manifest.yml`, `src/handlers/rovo.js` |
 | Branch ↔ PR ↔ issue links (Forge KVS) | `src/lib/store.js` |
 | Per-ticket receipt (Jira issue property `ship-and-tell-receipt`) | `src/lib/jira.js` |
-| Commit trailer hooks for the coding repo | `tools/ai-trailers/` |
 
 ## Setup
 
@@ -117,7 +120,7 @@ forge webtrigger                        # copy the github-webhook URL
 ```
 
 Optional variables: `CONFLUENCE_SPACE_KEYS` and `REQUIREMENTS_BY_REPO` (where product requirements live, see
-step 5), `IN_PROGRESS_STATUS`, `PROPOSED_STATUS`, `BLOCKED_STATUS`, `REJECTED_STATUS`, `ACCEPTED_STATUSES`,
+step 4), `IN_PROGRESS_STATUS`, `PROPOSED_STATUS`, `BLOCKED_STATUS`, `REJECTED_STATUS`, `ACCEPTED_STATUSES`,
 `IGNORED_BRANCH_PREFIXES`, `ISSUE_TYPE`, `LLM_MODEL`, `MERGE_METHOD` (`merge`, `squash` or `rebase`), `START_DATE_FIELD_NAME` (default `Start date`) or `START_DATE_FIELD_ID`
 (defaults are in `src/lib/config.js`).
 
@@ -140,7 +143,7 @@ Create a **fine-grained personal access token** (Settings → Developer settings
   | Actions | Read | `GET /repos/{owner}/{repo}/actions/runs?head_sha=`, CI results (fine-grained tokens can't have *Checks*, so CI is read from Actions workflow runs) |
   | Commit statuses | Read and write | `POST /repos/{owner}/{repo}/statuses/{sha}`, the merge gate; reading other CI statuses |
   | Contents | Read and write | `GET /repos/{owner}/{repo}/compare/{basehead}`, a branch's commits and diff; `PUT /repos/{owner}/{repo}/pulls/{number}/merge`, merging an accepted PR |
-  | Pull requests | Read and write | `GET /repos/{owner}/{repo}/pulls/{number}/commits` and `/reviews`, usage on merge and requested changes; close a rejected PR and comment on it |
+  | Pull requests | Read and write | `GET /repos/{owner}/{repo}/pulls/{number}/reviews`, requested changes; close a rejected PR and comment on it |
 
   GitHub adds *Metadata: read* itself; nothing else is needed. Webhooks don't use the token.
 - **Expiration:** the default is 30 days. Pick a date past the end of judging (3 February 2027) so the demo keeps working.
@@ -157,23 +160,7 @@ Create a **fine-grained personal access token** (Settings → Developer settings
 > check is still shown, but it is advisory: the merge button won't be blocked. Use a public repo or a paid plan if the
 > merge gate needs to be enforced.
 
-### 4. AI usage trailers (in the repo you code in)
-
-```sh
-cp tools/ai-trailers/prepare-commit-msg <repo>/.git/hooks/ && chmod +x <repo>/.git/hooks/prepare-commit-msg
-```
-
-Then register `tools/ai-trailers/record-usage.js` as a Claude Code **Stop** hook. It's a stub for now; see the TODO at the top of that file.
-Commits get trailers like:
-
-```
-AI-Model: claude-sonnet-5-5
-AI-Tokens: 184000
-AI-Cost: 1.42
-AI-Turns: 23
-```
-
-### 5. Product requirements in Confluence (optional)
+### 4. Product requirements in Confluence (optional)
 
 The app is a Jira app that can also be connected to Confluence on the same site (Jira required, Confluence
 optional in `manifest.yml`). Connecting it lets tickets relate changes to the team's product requirements.
@@ -205,7 +192,7 @@ read as plain text, and the prompt takes up to 30 pages and about 40,000 charact
 ## Development
 
 ```sh
-npm test        # unit tests for signature checks, trailers, gate rules and LLM reply parsing
+npm test        # unit tests for signature checks, gate and review rules, the Product view and LLM reply parsing
 forge lint
 forge tunnel    # run functions locally against your site
 forge logs -e development
@@ -213,9 +200,8 @@ forge logs -e development
 
 ## Status: scaffold
 
-The main flow is wired up from end to end. Open TODOs are marked in the code (`grep -rn TODO src tools`):
+The main flow is wired up from end to end. Open TODOs are marked in the code (`grep -rn TODO src`):
 
-- Real usage parsing in the Claude Code hook (`tools/ai-trailers/record-usage.js`)
 - Retry once if the LLM's JSON doesn't parse
 - Debounce refinement (every push calls Claude today)
 - Warn before the GitHub token expires (fine-grained tokens default to 30 days)

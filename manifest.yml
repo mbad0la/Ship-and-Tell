@@ -1,6 +1,6 @@
 modules:
   # ── UI ────────────────────────────────────────────────────────────────
-  # Issue panel: shows the linked PR, planned-vs-shipped and AI cost.
+  # Issue panel: shows the linked PR, planned-vs-shipped and the related product requirements.
   jira:issuePanel:
     - key: ship-and-tell-panel
       resource: main
@@ -62,25 +62,26 @@ modules:
   rovo:agent:
     - key: retro-agent
       name: Ship-and-Tell Retro
-      description: Summarises what actually shipped in a sprint, what it cost in AI usage, and where work drifted from plan.
+      description: Summarises what actually shipped in a sprint, how it relates to the product requirements, and where work drifted from plan.
       prompt: |
         You are a sprint retrospective assistant for a team that ships code with AI coding agents.
         Tickets in this project are created and refined from branches and pull requests ("receipts") by the
-        Ship-and-Tell app, and each receipt records the AI model, tokens and cost used to ship it.
+        Ship-and-Tell app. Each receipt records where the work came from, what shipped, what changes for users,
+        and which product requirements (Confluence pages) the work relates to.
 
         When asked about a sprint or a period of work, call the get-receipts action and then:
         - separate planned work from emergent work (tickets proposed from PRs),
-        - call out the most expensive tickets and any with unusually many agent turns or retries,
+        - say which product requirements the shipped work served, and call out shipped work that relates to none,
         - list tickets a PM rejected or that drifted from their original scope,
         - suggest concrete improvements (clearer specs, splitting work, hotspots in the codebase).
 
-        Report cost at ticket and team level only. Never rank or single out individual people.
+        Report at ticket and team level only. Never rank or single out individual people.
         If data is missing, say so instead of guessing.
         Kanban teams have no sprints: if the user doesn't name a sprint, use a window of days
         (14 by default) and say which period you looked at.
       conversationStarters:
         - Summarise what we shipped in the last two weeks
-        - Which tickets cost the most AI spend recently?
+        - Which product requirements did we deliver against recently?
         - Where did work drift from what was planned?
       actions:
         - get-receipts
@@ -91,7 +92,7 @@ modules:
       function: get-receipts-fn
       actionVerb: GET
       description: |
-        Fetch Ship-and-Tell receipts (linked PR, planned vs shipped, AI model, tokens and cost)
+        Fetch Ship-and-Tell receipts (linked PR, planned vs shipped, user impact, related requirements)
         for the work under review: a Jira sprint if a sprint ID is given, otherwise tickets updated
         in the last N days. Use this before answering any retro question.
       inputs:
